@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+
+{% block title %}Admin Dashboard - Coffee Machine POS{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="admin-wrapper">
+    <!-- Admin Top Bar -->
+    <div class="admin-top-bar">
+        <div class="admin-top-left">
+            <h1 class="admin-logo">☕ Coffee Machine Admin</h1>
+        </div>
+        <div class="admin-top-right">
+            <button class="admin-nav-btn" onclick="window.location.href='/'" title="Go to POS">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                    <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                </svg>
+                POS System
+            </button>
+        </div>
+    </div>
+
+    <!-- Messages -->
+    <div id="error-message" class="admin-message error-message" style="display: none;"></div>
+    <div id="success-message" class="admin-message success-message" style="display: none;"></div>
+
+    <!-- Main Admin Content -->
+    <div class="admin-container">
+        <!-- Dashboard Stats -->
+        <div class="admin-stats-grid">
+            <div class="admin-stat-card revenue">
+                <div class="stat-icon">
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="12" y1="1" x2="12" y2="23"></line>
+                        <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+                    </svg>
+                </div>
+                <div class="stat-content">
+                    <div class="stat-label">Today's Revenue</div>
+                    <div class="stat-value" id="today-revenue">$0.00</div>
+                    <div class="stat-change positive">+0% from yesterday</div>
+                </div>
+            </div>
+
+            <div class="admin-stat-card orders">
+                <div class="stat-icon">
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="9" cy="21" r="1"></circle>
+                        <circle cx="20" cy="21" r="1"></circle>
+                        <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
+                    </svg>
+                </div>
+                <div class="stat-content">
+                    <div class="stat-label">Today's Orders</div>
+                    <div class="stat-value" id="today-orders">0</div>
+                    <div class="stat-change">All time: <span id="all-time-orders">0</span></div>
+                </div>
+            </div>
+
+            <div class="admin-stat-card all-time">
+                <div class="stat-icon">
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                    </svg>
+                </div>
+                <div class="stat-content">
+                    <div class="stat-label">All-Time Revenue</div>
+                    <div class="stat-value" id="all-time-revenue">$0.00</div>
+                    <div class="stat-change">Total transactions</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Inventory Management Card -->
+        <div class="admin-card">
+            <div class="admin-card-header">
+                <h2 class="admin-card-title">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M20 7h-4M4 7h4m0 0V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m0 0v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7"></path>
+                    </svg>
+                    Inventory Management
+                </h2>
+            </div>
+            <div class="admin-card-body">
+                <div class="inventory-grid" id="inventory-display">
+                    <div class="loading">Loading inventory...</div>
+                </div>
+                
+                <div class="inventory-controls-section">
+                    <h3 class="section-subtitle">Add Resources</h3>
+                    <div class="inventory-form-grid">
+                        <div class="form-field">
+                            <label class="form-label">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                                </svg>
+                                Water (ml)
+                            </label>
+                            <input type="number" id="add-water" min="0" value="0" class="admin-input" placeholder="0">
+                        </div>
+                        <div class="form-field">
+                            <label class="form-label">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                                </svg>
+                                Milk (ml)
+                            </label>
+                            <input type="number" id="add-milk" min="0" value="0" class="admin-input" placeholder="0">
+                        </div>
+                        <div class="form-field">
+                            <label class="form-label">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                                </svg>
+                                Coffee (g)
+                            </label>
+                            <input type="number" id="add-coffee" min="0" value="0" class="admin-input" placeholder="0">
+                        </div>
+                    </div>
+                    <button id="add-resources-btn" class="admin-btn admin-btn-primary">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="12" y1="5" x2="12" y2="19"></line>
+                            <line x1="5" y1="12" x2="19" y2="12"></line>
+                        </svg>
+                        Add Resources
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Menu Management Card -->
+        <div class="admin-card">
+            <div class="admin-card-header">
+                <h2 class="admin-card-title">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path>
+                        <line x1="3" y1="6" x2="21" y2="6"></line>
+                        <path d="M16 10a4 4 0 0 1-8 0"></path>
+                    </svg>
+                    Menu Management
+                </h2>
+                <button id="add-menu-item-btn" class="admin-btn admin-btn-primary">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="12" y1="5" x2="12" y2="19"></line>
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                    Add New Item
+                </button>
+            </div>
+            <div class="admin-card-body">
+                <div class="menu-items-grid" id="menu-list">
+                    <div class="loading">Loading menu...</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Recent Transactions Card -->
+        <div class="admin-card">
+            <div class="admin-card-header">
+                <h2 class="admin-card-title">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                    </svg>
+                    Recent Transactions
+                </h2>
+            </div>
+            <div class="admin-card-body">
+                <div class="transactions-table-container">
+                    <table class="transactions-table">
+                        <thead>
+                            <tr>
+                                <th>ID</th>
+                                <th>Item</th>
+                                <th>Amount</th>
+                                <th>Payment</th>
+                                <th>Date</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="transactions-list">
+                            <tr>
+                                <td colspan="6" class="loading">Loading transactions...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Menu Item Modal -->
+<div id="menu-item-modal" class="admin-modal" style="display: none;">
+    <div class="admin-modal-content">
+        <div class="admin-modal-header">
+            <h3 id="modal-title">Add Menu Item</h3>
+            <span class="close-modal">&times;</span>
+        </div>
+        <form id="menu-item-form" class="admin-modal-body">
+            <input type="hidden" id="menu-item-id">
+            
+            <div class="form-row">
+                <div class="form-field">
+                    <label class="form-label">Item Name *</label>
+                    <input type="text" id="menu-item-name" required class="admin-input" placeholder="e.g., Latte">
+                </div>
+                <div class="form-field">
+                    <label class="form-label">Category *</label>
+                    <select id="menu-item-category" required class="admin-input">
+                        <option value="coffee">Coffee</option>
+                        <option value="tea">Tea</option>
+                        <option value="snack">Snack</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-row">
+                <div class="form-field">
+                    <label class="form-label">Water (ml) *</label>
+                    <input type="number" id="menu-item-water" min="0" required class="admin-input" placeholder="0">
+                </div>
+                <div class="form-field">
+                    <label class="form-label">Milk (ml) *</label>
+                    <input type="number" id="menu-item-milk" min="0" required class="admin-input" placeholder="0">
+                </div>
+                <div class="form-field">
+                    <label class="form-label">Coffee (g) *</label>
+                    <input type="number" id="menu-item-coffee" min="0" required class="admin-input" placeholder="0">
+                </div>
+            </div>
+
+            <div class="form-row">
+                <div class="form-field">
+                    <label class="form-label">Price ($) *</label>
+                    <input type="number" id="menu-item-cost" min="0" step="0.01" required class="admin-input" placeholder="0.00">
+                </div>
+                <div class="form-field">
+                    <label class="form-label">Status</label>
+                    <div class="toggle-switch">
+                        <input type="checkbox" id="menu-item-available" checked>
+                        <label for="menu-item-available" class="toggle-label">
+                            <span class="toggle-text">Available</span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="admin-modal-footer">
+                <button type="button" id="cancel-menu-item" class="admin-btn admin-btn-secondary">Cancel</button>
+                <button type="submit" class="admin-btn admin-btn-primary">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                    Save Item
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/admin.js') }}"></script>
+{% endblock %}

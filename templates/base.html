@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Coffee Machine{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+    {% if request.endpoint != 'web.admin' %}
+    <nav class="navbar" style="display: none;">
+        <div class="container">
+            <h1 class="logo">☕ Coffee Machine</h1>
+            <div class="nav-links">
+                <a href="{{ url_for('web.index') }}" class="nav-link">Order</a>
+                <a href="{{ url_for('web.admin') }}" class="nav-link">Admin</a>
+            </div>
+        </div>
+    </nav>
+    {% endif %}
+    
+    <main class="main-content">
+        {% block content %}{% endblock %}
+    </main>
+    
+    {% if request.endpoint != 'web.admin' %}
+    <footer class="footer" style="display: none;">
+        <div class="container">
+            <p>&copy; 2024 Coffee Machine Store. All rights reserved.</p>
+        </div>
+    </footer>
+    {% endif %}
+    
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    {% block extra_scripts %}{% endblock %}
+</body>
+</html>
+

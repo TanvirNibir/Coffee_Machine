@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+
+{% block title %}POS System - Coffee Machine{% endblock %}
+
+{% block content %}
+<div class="pos-container">
+    <!-- Top Bar -->
+    <div class="pos-top-bar">
+        <div class="pos-top-left">
+            <h1 class="pos-logo">☕ COFFEE MACHINE</h1>
+        </div>
+        <div class="pos-top-center">
+            <span id="current-date" class="pos-date"></span>
+        </div>
+        <div class="pos-top-right">
+            <span class="pos-total-orders">Total: <span id="total-orders">0</span> Orders</span>
+            <button class="pos-icon-btn" onclick="window.location.href='/admin'" title="Admin Dashboard">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 12h18M3 6h18M3 18h18"/>
+                </svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- Main POS Layout -->
+    <div class="pos-main-layout">
+        <!-- Left Section: Menu -->
+        <div class="pos-menu-section">
+            <!-- Search Bar -->
+            <div class="pos-search-container">
+                <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <path d="m21 21-4.35-4.35"></path>
+                </svg>
+                <input type="text" id="menu-search" class="pos-search-input" placeholder="Search menu items...">
+            </div>
+
+            <!-- Category Tabs -->
+            <div class="pos-categories">
+                <button class="category-tab active" data-category="all">All Items</button>
+                <button class="category-tab" data-category="coffee">Coffee</button>
+                <button class="category-tab" data-category="tea">Tea</button>
+                <button class="category-tab" data-category="snack">Snacks</button>
+            </div>
+
+            <!-- Menu Items Grid -->
+            <div class="pos-menu-grid" id="menu-grid">
+                <div class="loading">Loading menu...</div>
+            </div>
+        </div>
+
+        <!-- Right Section: Order Cart -->
+        <div class="pos-order-section">
+            <div class="pos-order-header">
+                <h3>Purchase Receipt</h3>
+                <span class="pos-receipt-number">#<span id="receipt-number">00001</span></span>
+            </div>
+
+            <!-- Order Type Toggle -->
+            <div class="pos-order-type">
+                <button class="order-type-btn active" data-type="dine-in">Dine In</button>
+                <button class="order-type-btn" data-type="take-away">Take Away</button>
+            </div>
+
+            <!-- Customer Info -->
+            <div class="pos-customer-info">
+                <div class="pos-input-group">
+                    <label>Customer Name</label>
+                    <input type="text" id="customer-name" class="pos-input" placeholder="Enter name">
+                </div>
+                <div class="pos-input-group">
+                    <label>Table</label>
+                    <input type="text" id="table-number" class="pos-input" placeholder="Table #">
+                </div>
+            </div>
+
+            <!-- Order List -->
+            <div class="pos-order-list-container">
+                <div class="pos-order-list" id="order-list">
+                    <div class="empty-cart">
+                        <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                            <circle cx="9" cy="21" r="1"></circle>
+                            <circle cx="20" cy="21" r="1"></circle>
+                            <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
+                        </svg>
+                        <p>Your cart is empty</p>
+                        <span>Add items from the menu</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Payment Details -->
+            <div class="pos-payment-section">
+                <div class="pos-payment-summary">
+                    <div class="payment-row">
+                        <span>Subtotal</span>
+                        <span id="subtotal">$0.00</span>
+                    </div>
+                    <div class="payment-row">
+                        <span>Tax</span>
+                        <span id="tax">$0.00</span>
+                    </div>
+                    <div class="payment-row total-row">
+                        <span>Total</span>
+                        <span id="order-total">$0.00</span>
+                    </div>
+                </div>
+                
+                <button id="checkout-btn" class="pos-checkout-btn" disabled>
+                    <span>Process Payment</span>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M5 12h14M12 5l7 7-7 7"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Payment Modal -->
+<div id="payment-modal" class="modal" style="display: none;">
+    <div class="modal-content pos-payment-modal">
+        <span class="close-modal">&times;</span>
+        <h3>Complete Payment</h3>
+        <div id="payment-order-summary" class="payment-order-summary"></div>
+        <div class="payment-form">
+            <h4>Payment Method</h4>
+            <div class="payment-method-tabs">
+                <button class="payment-method-btn active" data-method="coins">Coins</button>
+                <button class="payment-method-btn" data-method="cash">Cash</button>
+                <button class="payment-method-btn" data-method="card">Card</button>
+            </div>
+            
+            <div id="coins-payment" class="payment-method-content active">
+                <div class="coin-inputs">
+                    <div class="coin-input-group">
+                        <label>Quarters ($0.25)</label>
+                        <input type="number" id="quarters" min="0" value="0" class="coin-input">
+                    </div>
+                    <div class="coin-input-group">
+                        <label>Dimes ($0.10)</label>
+                        <input type="number" id="dimes" min="0" value="0" class="coin-input">
+                    </div>
+                    <div class="coin-input-group">
+                        <label>Nickels ($0.05)</label>
+                        <input type="number" id="nickels" min="0" value="0" class="coin-input">
+                    </div>
+                    <div class="coin-input-group">
+                        <label>Pennies ($0.01)</label>
+                        <input type="number" id="pennies" min="0" value="0" class="coin-input">
+                    </div>
+                </div>
+            </div>
+            
+            <div id="cash-payment" class="payment-method-content">
+                <div class="cash-input-group">
+                    <label>Cash Amount</label>
+                    <input type="number" id="cash-amount" min="0" step="0.01" class="cash-input" placeholder="0.00">
+                </div>
+            </div>
+            
+            <div id="card-payment" class="payment-method-content">
+                <div class="card-payment-info">
+                    <p>Card payment processed successfully</p>
+                    <p class="card-amount">Amount: <span id="card-amount">$0.00</span></p>
+                </div>
+            </div>
+            
+            <div class="payment-total">
+                <div class="payment-total-row">
+                    <span>Total Inserted</span>
+                    <span id="total-inserted">$0.00</span>
+                </div>
+                <div class="payment-total-row">
+                    <span>Required</span>
+                    <span id="required-amount">$0.00</span>
+                </div>
+                <div class="payment-total-row change-row">
+                    <span>Change</span>
+                    <span id="change-amount">$0.00</span>
+                </div>
+            </div>
+            
+            <div class="payment-actions">
+                <button id="submit-order" class="btn btn-primary">Complete Payment</button>
+                <button id="cancel-order" class="btn btn-secondary">Cancel</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Receipt Modal -->
+<div id="receipt-modal" class="modal" style="display: none;">
+    <div class="modal-content receipt-modal-content">
+        <div class="receipt-container" id="receipt-content">
+            <!-- Receipt content will be inserted here -->
+        </div>
+        <div class="receipt-actions">
+            <button id="print-receipt-btn" class="btn btn-primary">Print Receipt</button>
+            <button id="close-receipt-btn" class="btn btn-secondary">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- Messages -->
+<div id="error-message" class="pos-message error-message" style="display: none;"></div>
+<div id="success-message" class="pos-message success-message" style="display: none;"></div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/order.js') }}"></script>
+{% endblock %}
