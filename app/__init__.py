@@ -144,7 +144,7 @@ def _initialize_default_data():
     try:
         # Initialize menu items only if none exist
         if MenuItem.query.count() == 0:
-        default_items = [
+            default_items = [
             # Coffee items
             MenuItem(name="latte", category="coffee", water=200, milk=150, coffee=24, cost=2.5, is_available=True),
             MenuItem(name="espresso", category="coffee", water=50, milk=0, coffee=18, cost=1.5, is_available=True),
@@ -170,8 +170,8 @@ def _initialize_default_data():
             MenuItem(name="cookie", category="snack", water=0, milk=0, coffee=0, cost=1.5, is_available=True),
             MenuItem(name="sandwich", category="snack", water=0, milk=0, coffee=0, cost=5.5, is_available=True),
             MenuItem(name="brownie", category="snack", water=0, milk=0, coffee=0, cost=2.5, is_available=True),
-        ]
-        
+            ]
+            
             for item_data in default_items:
                 db.session.add(item_data)
             db.session.commit()
