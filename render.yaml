@@ -27,7 +27,7 @@ services:
 
 databases:
   - name: coffee-machine-db
-    plan: starter
+    plan: free  # Free tier - upgrade to starter_512mb or starter_1gb for better production performance
     region: oregon
     postgresMajorVersion: 16
 
