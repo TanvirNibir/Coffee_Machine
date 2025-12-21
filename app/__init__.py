@@ -2,7 +2,7 @@
 Coffee Machine Store Application
 Production-ready web application for coffee store operations.
 """
-from flask import Flask, g, has_request_context
+from flask import Flask, g, has_request_context, current_app
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from flask_cors import CORS
@@ -118,7 +118,7 @@ def create_app(config_name='development'):
         else:
             # Tables don't exist yet - migrations need to run first
             # This is expected on first deployment
-            app.logger.info("Database tables not found - migrations need to run before initialization")
+            current_app.logger.info("Database tables not found - migrations need to run before initialization")
     
     return app
 
@@ -138,7 +138,7 @@ def _initialize_default_data():
             db.session.add(default_manager)
             db.session.commit()
     except Exception as e:
-        app.logger.warning(f"Failed to initialize admin user: {e}")
+        current_app.logger.warning(f"Failed to initialize admin user: {e}")
         db.session.rollback()
     
     try:
@@ -176,7 +176,7 @@ def _initialize_default_data():
                 db.session.add(item_data)
             db.session.commit()
     except Exception as e:
-        app.logger.warning(f"Failed to initialize menu items: {e}")
+        current_app.logger.warning(f"Failed to initialize menu items: {e}")
         db.session.rollback()
     
     try:
@@ -190,6 +190,6 @@ def _initialize_default_data():
             db.session.add(default_inventory)
             db.session.commit()
     except Exception as e:
-        app.logger.warning(f"Failed to initialize inventory: {e}")
+        current_app.logger.warning(f"Failed to initialize inventory: {e}")
         db.session.rollback()
 
