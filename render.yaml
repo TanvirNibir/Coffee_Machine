@@ -2,7 +2,7 @@ services:
   - type: web
     name: coffee-machine-pos
     runtime: docker
-    plan: starter
+    plan: free  # Free tier - services may sleep after inactivity, can upgrade later if needed
     region: oregon
     dockerfilePath: ./Dockerfile
     dockerContext: .
