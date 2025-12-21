@@ -6,14 +6,56 @@
 let editingMenuItemId = null;
 
 // Initialize on page load
-document.addEventListener('DOMContentLoaded', () => {
-    loadDashboard();
-    setupEventHandlers();
-    setupMenuModal();
+document.addEventListener('DOMContentLoaded', async () => {
+    await ApiClient.init();
     
-    // Auto-refresh every 30 seconds
-    setInterval(loadDashboard, 30000);
+    // Check if user is authenticated
+    try {
+        const userResponse = await ApiClient.get('/auth/me');
+        if (!userResponse.success) {
+            window.location.href = '/login';
+            return;
+        }
+        
+        // Load shop config for branding
+        try {
+            const configResponse = await ApiClient.get('/shop-config');
+            if (configResponse.success) {
+                applyBranding(configResponse.data);
+            }
+        } catch (error) {
+            console.error('Failed to load shop config:', error);
+        }
+        
+        loadDashboard();
+        setupEventHandlers();
+        setupMenuModal();
+        
+        // Auto-refresh every 30 seconds
+        setInterval(loadDashboard, 30000);
+    } catch (error) {
+        console.error('Authentication check failed:', error);
+        window.location.href = '/login';
+    }
 });
+
+function applyBranding(config) {
+    // Update document title
+    if (config.shop_name) {
+        document.title = `${config.shop_name} - Admin`;
+    }
+    
+    // Update logo/text in admin header if exists
+    const logoElement = document.querySelector('.admin-logo');
+    if (logoElement && config.shop_name) {
+        logoElement.textContent = `☕ ${config.shop_name} Admin`;
+    }
+    
+    // Apply primary color as CSS variable
+    if (config.primary_color) {
+        document.documentElement.style.setProperty('--primary-color', config.primary_color);
+    }
+}
 
 /**
  * Setup event handlers
@@ -42,6 +84,38 @@ function setupEventHandlers() {
     const menuItemForm = document.getElementById('menu-item-form');
     if (menuItemForm) {
         menuItemForm.addEventListener('submit', saveMenuItem);
+    }
+    
+    // Export buttons
+    const exportCsvBtn = document.getElementById('export-csv-btn');
+    if (exportCsvBtn) {
+        exportCsvBtn.addEventListener('click', () => exportReport('csv'));
+    }
+    
+    const exportPdfBtn = document.getElementById('export-pdf-btn');
+    if (exportPdfBtn) {
+        exportPdfBtn.addEventListener('click', () => exportReport('pdf'));
+    }
+    
+    // Shop settings form (manager only)
+    const shopConfigForm = document.getElementById('shop-config-form');
+    if (shopConfigForm) {
+        shopConfigForm.addEventListener('submit', saveShopConfig);
+        loadShopConfig();
+    }
+    
+    // Logout button
+    const logoutBtn = document.getElementById('logout-btn');
+    if (logoutBtn) {
+        logoutBtn.addEventListener('click', async () => {
+            try {
+                await ApiClient.post('/auth/logout', {});
+                window.location.href = '/login';
+            } catch (error) {
+                console.error('Logout failed:', error);
+                window.location.href = '/login';
+            }
+        });
     }
 }
 
@@ -404,6 +478,144 @@ function displayTransactions(transactions) {
             </td>
         </tr>
     `).join('');
+}
+
+/**
+ * Load shop configuration
+ */
+async function loadShopConfig() {
+    try {
+        const response = await ApiClient.get('/shop-config');
+        if (response.success) {
+            const config = response.data;
+            const shopNameEl = document.getElementById('shop-name');
+            const primaryColorEl = document.getElementById('primary-color');
+            const logoUrlEl = document.getElementById('logo-url');
+            const currencySymbolEl = document.getElementById('currency-symbol');
+            const shopAddressEl = document.getElementById('shop-address');
+            const shopPhoneEl = document.getElementById('shop-phone');
+            const shopEmailEl = document.getElementById('shop-email');
+            const taxRateEl = document.getElementById('tax-rate');
+            
+            if (shopNameEl) shopNameEl.value = config.shop_name || '';
+            if (primaryColorEl) primaryColorEl.value = config.primary_color || '#6F4E37';
+            if (logoUrlEl) logoUrlEl.value = config.logo_url || '';
+            if (currencySymbolEl) currencySymbolEl.value = config.currency_symbol || '$';
+            if (shopAddressEl) shopAddressEl.value = config.address || '';
+            if (shopPhoneEl) shopPhoneEl.value = config.phone || '';
+            if (shopEmailEl) shopEmailEl.value = config.email || '';
+            if (taxRateEl) taxRateEl.value = (config.tax_rate * 100).toFixed(2);
+            
+            // Show settings card only for managers
+            const userResponse = await ApiClient.get('/auth/me');
+            const shopSettingsCard = document.getElementById('shop-settings-card');
+            if (userResponse.success && userResponse.data.role === 'manager' && shopSettingsCard) {
+                shopSettingsCard.style.display = 'block';
+            }
+        }
+    } catch (error) {
+        console.error('Failed to load shop config:', error);
+    }
+}
+
+/**
+ * Save shop configuration
+ */
+async function saveShopConfig(e) {
+    e.preventDefault();
+    
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (!submitBtn) return;
+    
+    const originalText = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Saving...';
+    
+    try {
+        const taxRateEl = document.getElementById('tax-rate');
+        const taxRate = taxRateEl ? parseFloat(taxRateEl.value) / 100 : 0.08;
+        
+        const shopNameEl = document.getElementById('shop-name');
+        const primaryColorEl = document.getElementById('primary-color');
+        const logoUrlEl = document.getElementById('logo-url');
+        const currencySymbolEl = document.getElementById('currency-symbol');
+        const shopAddressEl = document.getElementById('shop-address');
+        const shopPhoneEl = document.getElementById('shop-phone');
+        const shopEmailEl = document.getElementById('shop-email');
+        
+        const data = {
+            shop_name: shopNameEl ? shopNameEl.value : '',
+            primary_color: primaryColorEl ? primaryColorEl.value : '#6F4E37',
+            logo_url: logoUrlEl ? logoUrlEl.value : '',
+            currency_symbol: currencySymbolEl ? currencySymbolEl.value : '$',
+            address: shopAddressEl ? shopAddressEl.value : '',
+            phone: shopPhoneEl ? shopPhoneEl.value : '',
+            email: shopEmailEl ? shopEmailEl.value : '',
+            tax_rate: taxRate
+        };
+        
+        const response = await ApiClient.put('/shop-config', data);
+        if (response.success) {
+            MessageDisplay.show('success-message', 'Shop settings saved successfully');
+            applyBranding(response.data);
+        } else {
+            throw new Error(response.error || 'Failed to save settings');
+        }
+    } catch (error) {
+        MessageDisplay.show('error-message', `Error: ${error.message}`);
+    } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalText;
+    }
+}
+
+/**
+ * Export sales report
+ */
+async function exportReport(format) {
+    try {
+        const startDate = prompt('Start date (YYYY-MM-DD) or leave empty for all time:');
+        const endDate = prompt('End date (YYYY-MM-DD) or leave empty for today:');
+        
+        if (startDate === null || endDate === null) {
+            return; // User cancelled
+        }
+        
+        // Build URL with query params
+        const params = new URLSearchParams({ format: format });
+        if (startDate && startDate.trim()) params.append('start_date', startDate.trim());
+        if (endDate && endDate.trim()) params.append('end_date', endDate.trim());
+        
+        const url = `/api/reports/export?${params.toString()}`;
+        
+        // Use ApiClient for authenticated request, but handle blob response
+        await ApiClient.ensureCsrfToken();
+        const response = await fetch(url, {
+            credentials: 'same-origin',
+            headers: {
+                'X-CSRF-Token': ApiClient.csrfToken || ''
+            }
+        });
+        
+        if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            throw new Error(errorData.error || 'Export failed');
+        }
+        
+        const blob = await response.blob();
+        const downloadUrl = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = downloadUrl;
+        link.download = `sales_report.${format}`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(downloadUrl);
+        
+        MessageDisplay.show('success-message', `${format.toUpperCase()} report downloaded successfully`);
+    } catch (error) {
+        MessageDisplay.show('error-message', `Export failed: ${error.message}`);
+    }
 }
 
 /**

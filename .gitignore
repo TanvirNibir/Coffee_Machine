@@ -32,6 +32,9 @@ instance/
 *.sqlite
 *.sqlite3
 
+# Migrations (keep structure, ignore versions if needed)
+# migrations/versions/*.pyc
+
 # Environment variables
 .env
 .env.local

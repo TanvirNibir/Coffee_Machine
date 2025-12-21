@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: coffee-machine-pos
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: FLASK_DEBUG
+        value: "False"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: coffee-machine-db
+          property: connectionString
+      - key: SESSION_COOKIE_SECURE
+        value: "True"
+      - key: PREFERRED_URL_SCHEME
+        value: https
+      - key: LOG_LEVEL
+        value: INFO
+    healthCheckPath: /
+
+databases:
+  - name: coffee-machine-db
+    plan: starter
+    region: oregon
+    postgresMajorVersion: 16
+

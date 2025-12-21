@@ -13,13 +13,21 @@
         <div class="admin-top-left">
             <h1 class="admin-logo">☕ Coffee Machine Admin</h1>
         </div>
-        <div class="admin-top-right">
+        <div class="admin-top-right" style="display: flex; gap: 0.5rem; align-items: center;">
             <button class="admin-nav-btn" onclick="window.location.href='/'" title="Go to POS">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
                     <polyline points="9 22 9 12 15 12 15 22"></polyline>
                 </svg>
                 POS System
+            </button>
+            <button class="admin-nav-btn" id="logout-btn" title="Logout">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                    <polyline points="16 17 21 12 16 7"></polyline>
+                    <line x1="21" y1="12" x2="9" y2="12"></line>
+                </svg>
+                Logout
             </button>
         </div>
     </div>
@@ -132,6 +140,64 @@
             </div>
         </div>
 
+        <!-- Shop Settings Card (Manager only) -->
+        <div class="admin-card" id="shop-settings-card" style="display: none;">
+            <div class="admin-card-header">
+                <h2 class="admin-card-title">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="3"></circle>
+                        <path d="M12 1v6m0 6v6M5.64 5.64l4.24 4.24m4.24 4.24l4.24 4.24M1 12h6m6 0h6M5.64 18.36l4.24-4.24m4.24-4.24l4.24-4.24"></path>
+                    </svg>
+                    Shop Settings
+                </h2>
+            </div>
+            <div class="admin-card-body">
+                <form id="shop-config-form">
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label class="form-label">Shop Name</label>
+                            <input type="text" id="shop-name" class="admin-input" placeholder="Coffee Machine">
+                        </div>
+                        <div class="form-field">
+                            <label class="form-label">Primary Color (Hex)</label>
+                            <input type="color" id="primary-color" class="admin-input" value="#6F4E37">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label class="form-label">Logo URL</label>
+                            <input type="url" id="logo-url" class="admin-input" placeholder="https://example.com/logo.png">
+                        </div>
+                        <div class="form-field">
+                            <label class="form-label">Currency Symbol</label>
+                            <input type="text" id="currency-symbol" class="admin-input" value="$" maxlength="5">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label class="form-label">Address</label>
+                            <input type="text" id="shop-address" class="admin-input" placeholder="123 Coffee Street">
+                        </div>
+                        <div class="form-field">
+                            <label class="form-label">Phone</label>
+                            <input type="tel" id="shop-phone" class="admin-input" placeholder="(555) 123-4567">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label class="form-label">Email</label>
+                            <input type="email" id="shop-email" class="admin-input" placeholder="info@shop.com">
+                        </div>
+                        <div class="form-field">
+                            <label class="form-label">Tax Rate (%)</label>
+                            <input type="number" id="tax-rate" class="admin-input" step="0.01" min="0" max="100" value="8">
+                        </div>
+                    </div>
+                    <button type="submit" class="admin-btn admin-btn-primary">Save Settings</button>
+                </form>
+            </div>
+        </div>
+
         <!-- Menu Management Card -->
         <div class="admin-card">
             <div class="admin-card-header">
@@ -167,6 +233,26 @@
                     </svg>
                     Recent Transactions
                 </h2>
+                <div style="display: flex; gap: 0.5rem;">
+                    <button id="export-csv-btn" class="admin-btn admin-btn-secondary" title="Export CSV">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="7 10 12 15 17 10"></polyline>
+                            <line x1="12" y1="15" x2="12" y2="3"></line>
+                        </svg>
+                        CSV
+                    </button>
+                    <button id="export-pdf-btn" class="admin-btn admin-btn-secondary" title="Export PDF">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                            <polyline points="14 2 14 8 20 8"></polyline>
+                            <line x1="16" y1="13" x2="8" y2="13"></line>
+                            <line x1="16" y1="17" x2="8" y2="17"></line>
+                            <polyline points="10 9 9 9 8 9"></polyline>
+                        </svg>
+                        PDF
+                    </button>
+                </div>
             </div>
             <div class="admin-card-body">
                 <div class="transactions-table-container">

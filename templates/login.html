@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+
+{% block title %}Login - Coffee Machine POS{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+<style>
+    .login-container {
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(135deg, #1C1510 0%, #C75B39 50%, #C9A66B 100%);
+        padding: 2rem;
+        position: relative;
+        overflow: hidden;
+    }
+    .login-container::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: 
+            radial-gradient(circle at 20% 50%, rgba(199, 91, 57, 0.15) 0%, transparent 50%),
+            radial-gradient(circle at 80% 80%, rgba(201, 166, 107, 0.15) 0%, transparent 50%);
+        pointer-events: none;
+        animation: float 20s ease-in-out infinite;
+    }
+    .login-card {
+        background: rgba(253, 248, 243, 0.95);
+        backdrop-filter: blur(30px) saturate(180%);
+        border-radius: 24px;
+        padding: 3.5rem;
+        box-shadow: 0 20px 60px rgba(28, 21, 16, 0.4), 0 0 0 1px rgba(199, 91, 57, 0.1);
+        width: 100%;
+        max-width: 420px;
+        position: relative;
+        z-index: 1;
+    }
+    .login-title {
+        text-align: center;
+        font-family: 'DM Serif Display', serif;
+        font-size: 2.5rem;
+        margin-bottom: 0.5rem;
+        color: #1C1510;
+        font-weight: 400;
+    }
+    .login-subtitle {
+        text-align: center;
+        color: #6B645C;
+        margin-bottom: 2.5rem;
+        font-size: 1rem;
+    }
+    .form-group {
+        margin-bottom: 1.5rem;
+    }
+    .form-label {
+        display: block;
+        margin-bottom: 0.5rem;
+        font-weight: 600;
+        color: #333;
+    }
+    .form-input {
+        width: 100%;
+        padding: 0.75rem;
+        border: 2px solid #e0e0e0;
+        border-radius: 8px;
+        font-size: 1rem;
+        transition: border-color 0.3s;
+    }
+    .form-input:focus {
+        outline: none;
+        border-color: #C75B39;
+        box-shadow: 0 0 0 4px rgba(199, 91, 57, 0.15);
+        transform: translateY(-1px);
+    }
+    .login-btn {
+        width: 100%;
+        padding: 0.875rem;
+        background: linear-gradient(135deg, #1C1510 0%, #C75B39 100%);
+        color: white;
+        border: none;
+        border-radius: 12px;
+        font-size: 1rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        box-shadow: 0 4px 12px rgba(28, 21, 16, 0.3);
+        text-transform: uppercase;
+        letter-spacing: 0.8px;
+        position: relative;
+        overflow: hidden;
+    }
+    .login-btn::before {
+        content: '';
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 0;
+        height: 0;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.3);
+        transform: translate(-50%, -50%);
+        transition: width 0.6s, height 0.6s;
+    }
+    .login-btn:active::before {
+        width: 300px;
+        height: 300px;
+    }
+    .login-btn:hover {
+        transform: translateY(-3px) scale(1.02);
+        box-shadow: 0 8px 24px rgba(199, 91, 57, 0.4);
+    }
+    .login-btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+        transform: none;
+    }
+    .error-message {
+        background: rgba(199, 91, 57, 0.1);
+        color: #C75B39;
+        padding: 0.875rem 1rem;
+        border-radius: 12px;
+        margin-bottom: 1.5rem;
+        display: none;
+        border: 1px solid rgba(199, 91, 57, 0.2);
+        font-weight: 500;
+        animation: slideIn 0.3s ease;
+    }
+    @keyframes slideIn {
+        from {
+            opacity: 0;
+            transform: translateY(-10px);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="login-container">
+    <div class="login-card">
+        <h1 class="login-title">☕ Coffee Machine POS</h1>
+        <p class="login-subtitle">Please sign in to continue</p>
+        
+        <div id="error-message" class="error-message"></div>
+        
+        <form id="login-form">
+            <div class="form-group">
+                <label class="form-label" for="username">Username</label>
+                <input type="text" id="username" name="username" class="form-input" required autofocus>
+            </div>
+            
+            <div class="form-group">
+                <label class="form-label" for="password">Password</label>
+                <input type="password" id="password" name="password" class="form-input" required>
+            </div>
+            
+            <button type="submit" class="login-btn" id="login-btn">Sign In</button>
+        </form>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+    await ApiClient.init();
+    
+    const form = document.getElementById('login-form');
+    const errorMsg = document.getElementById('error-message');
+    const loginBtn = document.getElementById('login-btn');
+    
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        
+        const username = document.getElementById('username').value;
+        const password = document.getElementById('password').value;
+        
+        if (!username || !password) {
+            showError('Please enter both username and password');
+            return;
+        }
+        
+        loginBtn.disabled = true;
+        loginBtn.textContent = 'Signing in...';
+        errorMsg.style.display = 'none';
+        
+        try {
+            const response = await ApiClient.post('/auth/login', { username, password });
+            if (response.success) {
+                window.location.href = '/admin';
+            } else {
+                showError(response.error || 'Login failed');
+            }
+        } catch (error) {
+            showError(error.message || 'Login failed. Please try again.');
+        } finally {
+            loginBtn.disabled = false;
+            loginBtn.textContent = 'Sign In';
+        }
+    });
+    
+    function showError(message) {
+        errorMsg.textContent = message;
+        errorMsg.style.display = 'block';
+    }
+});
+</script>
+{% endblock %}
+

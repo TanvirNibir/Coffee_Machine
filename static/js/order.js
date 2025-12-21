@@ -17,16 +17,15 @@ const COIN_VALUES = {
     pennies: 0.01
 };
 
-const TAX_RATE = 0.08;
+let TAX_RATE = 0.08; // Will be updated from ShopConfig
 
 // Initialize on page load
-document.addEventListener('DOMContentLoaded', () => {
-    console.log('🚀 POS System Initializing...');
+document.addEventListener('DOMContentLoaded', async () => {
     initializeDate();
     initializeReceiptNumber();
     setupEventListeners();
-    loadMenu();
-    console.log('✅ POS System Initialized');
+    await loadShopConfig();
+    await loadMenu();
 });
 
 function initializeDate() {
@@ -35,6 +34,18 @@ function initializeDate() {
         const now = new Date();
         const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
         dateElement.textContent = now.toLocaleDateString('en-US', options);
+    }
+}
+
+async function loadShopConfig() {
+    try {
+        const response = await ApiClient.get('/shop-config');
+        if (response.success && response.data.tax_rate !== undefined) {
+            TAX_RATE = response.data.tax_rate;
+        }
+    } catch (error) {
+        console.error('Failed to load shop config:', error);
+        // Use default TAX_RATE
     }
 }
 
@@ -113,45 +124,16 @@ function setupEventListeners() {
     // Receipt modal
     Modal.initCloseHandlers('receipt-modal');
 
-    // SIMPLE EVENT DELEGATION - This is the key fix
+    // Simplified event delegation using closest() for all buttons
     document.addEventListener('click', function(e) {
-        console.log('🖱️ Global click detected on:', e.target, e.target.className, e.target.tagName);
-        
-        // Check if clicked on add button or its children
-        let addBtn = e.target.closest('.menu-item-add-btn');
-        
-        // If we clicked directly on the button
-        if (!addBtn && e.target.classList && e.target.classList.contains('menu-item-add-btn')) {
-            addBtn = e.target;
-        }
-        
-        // If we clicked on a span inside the button
-        if (!addBtn && (e.target.tagName === 'SPAN' || e.target.tagName === 'span')) {
-            addBtn = e.target.closest('.menu-item-add-btn');
-        }
-        
-        if (addBtn) {
-            console.log('✅ Add button found:', addBtn);
-            console.log('   - Disabled?', addBtn.disabled);
-            console.log('   - data-item-id:', addBtn.getAttribute('data-item-id'));
-            
-            if (!addBtn.disabled) {
-                e.preventDefault();
-                e.stopPropagation();
-                const itemIdStr = addBtn.getAttribute('data-item-id');
-                const itemId = parseInt(itemIdStr);
-                console.log('   - Parsed itemId:', itemId);
-                console.log('   - Current menuItems count:', menuItems.length);
-                console.log('   - MenuItems:', menuItems.map(i => ({id: i.id, name: i.name})));
-                
-                if (itemId && !isNaN(itemId)) {
-                    console.log('✅ Calling addToCart with itemId:', itemId);
-                    addToCart(itemId);
-                } else {
-                    console.error('❌ Invalid itemId:', itemIdStr, 'parsed as:', itemId);
-                }
-            } else {
-                console.log('⚠️ Button is disabled');
+        // Add to cart button
+        const addBtn = e.target.closest('.menu-item-add-btn');
+        if (addBtn && !addBtn.disabled) {
+            e.preventDefault();
+            e.stopPropagation();
+            const itemId = parseInt(addBtn.getAttribute('data-item-id'));
+            if (itemId && !isNaN(itemId)) {
+                addToCart(itemId);
             }
             return;
         }
@@ -160,9 +142,10 @@ function setupEventListeners() {
         const qtyBtn = e.target.closest('.quantity-btn');
         if (qtyBtn) {
             e.preventDefault();
+            e.stopPropagation();
             const itemId = parseInt(qtyBtn.getAttribute('data-item-id'));
             const action = qtyBtn.getAttribute('data-action');
-            if (itemId && action) {
+            if (itemId && !isNaN(itemId) && action) {
                 updateQuantity(itemId, action === 'increase' ? 1 : -1);
             }
             return;
@@ -172,8 +155,9 @@ function setupEventListeners() {
         const removeBtn = e.target.closest('.remove-item-btn');
         if (removeBtn) {
             e.preventDefault();
+            e.stopPropagation();
             const itemId = parseInt(removeBtn.getAttribute('data-item-id'));
-            if (itemId) {
+            if (itemId && !isNaN(itemId)) {
                 removeFromCart(itemId);
             }
             return;
@@ -185,22 +169,28 @@ async function loadMenu() {
     const menuGrid = document.getElementById('menu-grid');
     if (!menuGrid) return;
 
-    menuGrid.innerHTML = '<div class="loading">Loading menu...</div>';
+    // Show skeleton loaders
+    menuGrid.innerHTML = Array(6).fill(0).map(() => `
+        <div class="menu-item-card skeleton-card" style="pointer-events: none;">
+            <div class="skeleton" style="height: 160px; margin-bottom: 0.75rem;"></div>
+            <div class="skeleton skeleton-text" style="width: 60%; margin-bottom: 0.5rem;"></div>
+            <div class="skeleton skeleton-text" style="width: 40%;"></div>
+        </div>
+    `).join('');
 
     try {
         const response = await ApiClient.get('/menu');
         if (response.success) {
             menuItems = response.data;
-            console.log('✅ Menu loaded:', menuItems.length, 'items');
             displayMenu(menuItems);
             updateTotalOrders();
         } else {
             throw new Error(response.error || 'Failed to load menu');
         }
     } catch (error) {
-        console.error('❌ Error loading menu:', error);
+        console.error('Error loading menu:', error);
         MessageDisplay.show('error-message', `Error: ${error.message}`);
-        menuGrid.innerHTML = '<div class="error-message">Failed to load menu</div>';
+        menuGrid.innerHTML = '<div style="padding: 2rem; text-align: center; color: var(--text-muted);">Failed to load menu. Please refresh the page.</div>';
     }
 }
 
@@ -242,19 +232,6 @@ function displayMenu(items) {
         </div>
     `;
     }).join('');
-    
-    // Verify buttons were created
-    setTimeout(() => {
-        const allButtons = document.querySelectorAll('.menu-item-add-btn');
-        console.log('🔘 Buttons created:', allButtons.length);
-        allButtons.forEach(btn => {
-            const btnId = btn.getAttribute('data-item-id');
-            const btnDisabled = btn.disabled;
-            console.log(`   Button ID: ${btnId}, Disabled: ${btnDisabled}`);
-        });
-    }, 100);
-    
-    console.log('✅ Menu displayed:', items.length, 'items');
 }
 
 function filterMenu() {
@@ -271,37 +248,24 @@ function filterMenu() {
 }
 
 async function addToCart(itemId) {
-    console.log('🛒 addToCart called for item:', itemId, 'Type:', typeof itemId);
-    console.log('🛒 Current menuItems:', menuItems);
-    console.log('🛒 Looking for item with id:', itemId);
-    
     itemId = parseInt(itemId);
     if (isNaN(itemId)) {
-        console.error('❌ Invalid itemId:', itemId);
+        MessageDisplay.show('error-message', 'Invalid item ID');
         return;
     }
     
-    // Try both number and string comparison
-    let item = menuItems.find(i => i.id === itemId);
+    const item = menuItems.find(i => i.id === itemId);
     if (!item) {
-        // Try string comparison
-        item = menuItems.find(i => String(i.id) === String(itemId));
-    }
-    if (!item) {
-        // Try loose comparison
-        item = menuItems.find(i => i.id == itemId);
-    }
-    
-    if (!item) {
-        console.error('❌ Item not found:', itemId);
-        console.error('   Available IDs:', menuItems.map(i => ({id: i.id, name: i.name, idType: typeof i.id})));
-        MessageDisplay.show('error-message', `Item ${itemId} not found. Available: ${menuItems.map(i => i.id).join(', ')}`);
+        MessageDisplay.show('error-message', 'Item not found. Please refresh the menu.');
         return;
     }
     
-    console.log('✅ Found item:', item.name, 'ID:', item.id);
+    if (!item.is_available) {
+        MessageDisplay.show('error-message', `${capitalize(item.name)} is currently unavailable`);
+        return;
+    }
 
-    // Check availability
+    // Check availability with server
     try {
         const checkResponse = await ApiClient.get(`/menu/${itemId}/check`);
         if (!checkResponse.success || !checkResponse.available) {
@@ -309,8 +273,7 @@ async function addToCart(itemId) {
             return;
         }
     } catch (error) {
-        console.error('❌ Availability check failed:', error);
-        MessageDisplay.show('error-message', 'Error checking availability');
+        MessageDisplay.show('error-message', 'Error checking availability. Please try again.');
         return;
     }
 
@@ -318,22 +281,11 @@ async function addToCart(itemId) {
     const existingItem = cart.find(c => c.id === itemId);
     if (existingItem) {
         existingItem.quantity += 1;
-        console.log('➕ Updated quantity for existing item:', existingItem.name, 'x', existingItem.quantity);
     } else {
-        const newCartItem = { ...item, quantity: 1 };
-        cart.push(newCartItem);
-        console.log('➕ Added new item to cart:', newCartItem.name);
+        cart.push({ ...item, quantity: 1 });
     }
-
-    console.log('🛒 Cart contents:', cart);
-    console.log('🛒 Cart length:', cart.length);
     
-    // Force UI update
     updateCart();
-    
-    // Verify cart was updated
-    console.log('🔄 After updateCart, order-list innerHTML length:', document.getElementById('order-list')?.innerHTML.length || 0);
-    
     MessageDisplay.show('success-message', `${capitalize(item.name)} added to cart`);
 }
 
@@ -355,22 +307,12 @@ function updateQuantity(itemId, change) {
 }
 
 function updateCart() {
-    console.log('🔄 updateCart called');
-    console.log('   Cart length:', cart.length);
-    console.log('   Cart items:', cart.map(i => ({id: i.id, name: i.name, qty: i.quantity})));
-    
     const orderList = document.getElementById('order-list');
     const checkoutBtn = document.getElementById('checkout-btn');
     
-    if (!orderList) {
-        console.error('❌ order-list element not found!');
-        return;
-    }
-    
-    console.log('   order-list element found:', orderList);
+    if (!orderList) return;
     
     if (cart.length === 0) {
-        console.log('   Cart is empty, showing empty state');
         orderList.innerHTML = `
             <div class="empty-cart">
                 <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -382,18 +324,14 @@ function updateCart() {
                 <span>Add items from the menu</span>
             </div>
         `;
-        if (checkoutBtn) {
-            checkoutBtn.disabled = true;
-            console.log('   Checkout button disabled');
-        }
+        if (checkoutBtn) checkoutBtn.disabled = true;
     } else {
-        console.log('   Rendering', cart.length, 'cart items');
         const cartHTML = cart.map(item => {
             const category = item.category || 'coffee';
             const imageUrl = getItemImage(category, item.name);
             const fallbackEmoji = getItemEmoji(category, item.name);
             
-            const itemHTML = `
+            return `
             <div class="order-item">
                 <div class="order-item-image" style="background: ${getCategoryGradient(category)}">
                     <img src="${imageUrl}" alt="${capitalize(item.name)}" class="order-item-img"
@@ -418,21 +356,13 @@ function updateCart() {
                 </div>
             </div>
         `;
-            console.log(`   Rendered item: ${item.name} x${item.quantity}`);
-            return itemHTML;
         }).join('');
         
         orderList.innerHTML = cartHTML;
-        console.log('   Cart HTML set, length:', cartHTML.length);
-        
-        if (checkoutBtn) {
-            checkoutBtn.disabled = false;
-            console.log('   Checkout button enabled');
-        }
+        if (checkoutBtn) checkoutBtn.disabled = false;
     }
 
     updatePaymentSummary();
-    console.log('✅ updateCart completed');
 }
 
 function updatePaymentSummary() {
@@ -576,32 +506,29 @@ async function processPayment() {
     submitBtn.textContent = 'Processing...';
 
     try {
-        const allOrderPromises = [];
-        for (const item of cart) {
-            for (let i = 0; i < item.quantity; i++) {
-                allOrderPromises.push(
-                    ApiClient.post('/order', {
-                        menu_item_id: item.id,
-                        amount_paid: item.cost,
-                        payment_method: currentPaymentMethod
-                    })
-                );
-            }
-        }
-        
-        const results = await Promise.all(allOrderPromises);
-        const allSuccess = results.every(r => r.success);
+        const payload = {
+            items: cart.map(item => ({ menu_item_id: item.id, quantity: item.quantity })),
+            amount_paid: parseFloat(amountPaid.toFixed(2)),
+            payment_method: currentPaymentMethod
+        };
 
-        if (allSuccess) {
-            const change = amountPaid - total;
+        const response = await ApiClient.post('/order', payload);
+
+        if (response.success) {
+            const change = response.data?.change_given ?? (amountPaid - total);
             
             // Generate and show receipt
+            // Use transaction IDs from response for receipt numbers
+            const transactionIds = response.data?.transactions?.map(t => t.id) || [];
+            const primaryTransactionId = transactionIds[0] || receiptNumber;
+            
             const receiptData = {
-                receiptNumber: receiptNumber,
+                receiptNumber: primaryTransactionId,
+                transactionIds: transactionIds,
                 items: [...cart], // Copy cart before clearing
-                subtotal: cart.reduce((sum, item) => sum + (item.cost * item.quantity), 0),
-                tax: cart.reduce((sum, item) => sum + (item.cost * item.quantity), 0) * TAX_RATE,
-                total: total,
+                subtotal: response.data?.subtotal || cart.reduce((sum, item) => sum + (item.cost * item.quantity), 0),
+                tax: response.data?.tax || cart.reduce((sum, item) => sum + (item.cost * item.quantity), 0) * TAX_RATE,
+                total: response.data?.total || total,
                 amountPaid: amountPaid,
                 change: change,
                 paymentMethod: currentPaymentMethod,
@@ -620,9 +547,10 @@ async function processPayment() {
             updateCart();
             Modal.hide('payment-modal');
             
-            receiptNumber++;
+            // Update receipt number display
+            receiptNumber = primaryTransactionId + 1;
             const receiptEl = document.getElementById('receipt-number');
-            if (receiptEl) receiptEl.textContent = receiptNumber.toString().padStart(5, '0');
+            if (receiptEl) receiptEl.textContent = primaryTransactionId.toString().padStart(5, '0');
             
             const customerNameEl = document.getElementById('customer-name');
             const tableNumberEl = document.getElementById('table-number');
@@ -631,7 +559,7 @@ async function processPayment() {
             
             setTimeout(() => loadMenu(), 1000);
         } else {
-            throw new Error('Some items could not be processed');
+            throw new Error(response.error || 'Order failed');
         }
     } catch (error) {
         console.error('❌ Payment failed:', error);
@@ -738,13 +666,13 @@ function getItemImage(category, name) {
  */
 function getCategoryGradient(category) {
     if (category === 'coffee') {
-        return 'linear-gradient(135deg, #6F4E37 0%, #8B6F47 50%, #C9A961 100%)';
+        return 'linear-gradient(135deg, #1C1510 0%, #C75B39 50%, #C9A66B 100%)';
     } else if (category === 'tea') {
-        return 'linear-gradient(135deg, #7FB069 0%, #9FC87A 50%, #B5D99C 100%)';
+        return 'linear-gradient(135deg, #6B8E6B 0%, #7FB069 50%, #9FC87A 100%)';
     } else if (category === 'snack') {
-        return 'linear-gradient(135deg, #D4A574 0%, #E8D5B7 50%, #F5E6D3 100%)';
+        return 'linear-gradient(135deg, #C9A66B 0%, #E0C189 50%, #F5E6D3 100%)';
     }
-    return 'linear-gradient(135deg, #6F4E37 0%, #C9A961 100%)';
+    return 'linear-gradient(135deg, #1C1510 0%, #C9A66B 100%)';
 }
 
 /**

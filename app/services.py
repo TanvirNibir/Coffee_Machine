@@ -3,59 +3,138 @@ Business logic layer for the Coffee Machine application.
 Separates business rules from API routes for maintainability.
 """
 from app import db
-from app.models import MenuItem, Inventory, Transaction
-from decimal import Decimal
-from typing import Dict, Optional, Tuple
+from app.models import MenuItem, Inventory, Transaction, ShopConfig
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from typing import Dict, Optional, Tuple, List
 from datetime import datetime, timedelta
+
+CURRENCY_QUANT = Decimal('0.01')
+TAX_RATE = Decimal('0.08')  # Default, overridden by ShopConfig
+
+
+def quantize_amount(value: Decimal) -> Decimal:
+    """Ensure currency values are consistently rounded."""
+    return value.quantize(CURRENCY_QUANT, rounding=ROUND_HALF_UP)
 
 
 class OrderService:
     """Service for handling coffee orders."""
     
     @staticmethod
-    def process_order(menu_item_id: int, amount_paid: Decimal, 
+    def process_order(menu_item_id: int, amount_paid: Decimal,
+                     payment_method: str = 'coins') -> Tuple[bool, Dict, Optional[str]]:
+        """Backward-compatible single-item order processing."""
+        return OrderService.process_cart(
+            [{'menu_item_id': menu_item_id, 'quantity': 1}],
+            amount_paid,
+            payment_method
+        )
+    
+    @staticmethod
+    def process_cart(order_items: List[Dict], amount_paid: Decimal,
                      payment_method: str = 'coins') -> Tuple[bool, Dict, Optional[str]]:
         """
-        Process a coffee order.
-        
-        Returns:
-            (success: bool, transaction_data: dict, error_message: str)
+        Process a cart of items atomically.
+        Returns: (success, data, error_message)
         """
-        menu_item = MenuItem.query.get(menu_item_id)
-        if not menu_item:
-            return False, {}, "Menu item not found"
+        if not order_items:
+            return False, {}, "No items provided"
         
-        if not menu_item.is_available:
-            return False, {}, "This item is currently unavailable"
+        # Fetch menu items and validate existence/availability
+        quantities: Dict[int, int] = {}
+        for item in order_items:
+            mid = int(item['menu_item_id'])
+            qty = int(item.get('quantity', 1))
+            quantities[mid] = quantities.get(mid, 0) + qty
+        item_ids = list(quantities.keys())
         
-        inventory = Inventory.get_current()
-        sufficient, missing = inventory.has_sufficient_resources(menu_item)
+        menu_items = {m.id: m for m in MenuItem.query.filter(MenuItem.id.in_(item_ids)).all()}
+        missing_ids = [mid for mid in item_ids if mid not in menu_items]
+        if missing_ids:
+            return False, {}, f"Menu items not found: {missing_ids}"
         
-        if not sufficient:
-            return False, {}, f"Insufficient {missing}. Please restock."
+        for mid, menu_item in menu_items.items():
+            if not menu_item.is_available:
+                return False, {}, f"{menu_item.name} is currently unavailable"
         
-        if amount_paid < menu_item.cost:
-            return False, {}, f"Insufficient payment. Required: ${menu_item.cost:.2f}"
+        # Compute totals (use shop config tax rate)
+        shop_config = ShopConfig.get_config()
+        tax_rate = shop_config.tax_rate
+        subtotal = sum(menu_items[mid].cost * quantities[mid] for mid in item_ids)
+        tax = quantize_amount(subtotal * tax_rate)
+        required_total = quantize_amount(subtotal + tax)
         
-        # Calculate change
-        change = amount_paid - menu_item.cost
+        if amount_paid < required_total:
+            return False, {}, f"Insufficient payment. Required: ${required_total:.2f}"
         
-        # Create transaction
-        transaction = Transaction(
-            menu_item_id=menu_item_id,
-            amount_paid=amount_paid,
-            change_given=change,
-            payment_method=payment_method,
-            status='completed'
-        )
+        change_total = quantize_amount(amount_paid - required_total)
         
-        # Consume resources
-        inventory.consume_resources(menu_item)
+        # Aggregate required resources
+        required_resources = {'water': 0, 'milk': 0, 'coffee': 0}
+        for mid, qty in quantities.items():
+            menu_item = menu_items[mid]
+            required_resources['water'] += menu_item.water * qty
+            required_resources['milk'] += menu_item.milk * qty
+            required_resources['coffee'] += menu_item.coffee * qty
         
-        db.session.add(transaction)
-        db.session.commit()
+        transactions_data = []
         
-        return True, transaction.to_dict(), None
+        try:
+            # Get inventory with row-level lock
+            inventory = Inventory.get_current(for_update=True)
+            
+            # Resource checks under lock
+            for resource, required in required_resources.items():
+                current = getattr(inventory, resource)
+                if required > current:
+                    # No rollback needed - no changes made yet
+                    return False, {}, f"Insufficient {resource}. Needed {required}, available {current}"
+            
+            # Consume resources
+            inventory.water -= required_resources['water']
+            inventory.milk -= required_resources['milk']
+            inventory.coffee -= required_resources['coffee']
+            inventory.last_updated = datetime.utcnow()
+            
+            # Build transactions, allocating tax proportionally
+            total_transactions = []
+            for idx, mid in enumerate(item_ids):
+                qty = quantities[mid]
+                item = menu_items[mid]
+                line_subtotal = item.cost * qty
+                line_tax = quantize_amount((line_subtotal / subtotal) * tax) if subtotal > 0 else Decimal('0')
+                line_total = quantize_amount(line_subtotal + line_tax)
+                
+                # Allocate change to the last transaction
+                change_given = change_total if idx == len(item_ids) - 1 else Decimal('0')
+                
+                transaction = Transaction(
+                    menu_item_id=mid,
+                    amount_paid=quantize_amount(line_total + change_given),
+                    change_given=change_given,
+                    payment_method=payment_method,
+                    status='completed'
+                )
+                db.session.add(transaction)
+                total_transactions.append(transaction)
+            
+            # Commit the transaction - Flask-SQLAlchemy will handle this automatically,
+            # but we can commit explicitly here for clarity
+            db.session.commit()
+            
+            transactions_data = [t.to_dict() for t in total_transactions]
+        except Exception as exc:
+            # Rollback only if an exception occurred after changes were made
+            db.session.rollback()
+            return False, {}, f"Order processing failed: {str(exc)}"
+        
+        return True, {
+            'transactions': transactions_data,
+            'subtotal': float(quantize_amount(subtotal)),
+            'tax': float(tax),
+            'total': float(required_total),
+            'change_given': float(change_total)
+        }, None
     
     @staticmethod
     def get_available_items() -> list:
@@ -115,6 +194,7 @@ class InventoryService:
         """Add resources to inventory."""
         inventory = Inventory.get_current()
         inventory.add_resources(water=water, milk=milk, coffee=coffee)
+        db.session.commit()
         return inventory.to_dict()
 
 

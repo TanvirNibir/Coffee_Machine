@@ -8,7 +8,7 @@ app = create_app()
 
 if __name__ == '__main__':
     # Development server configuration
-    debug_mode = os.environ.get('FLASK_DEBUG', 'True').lower() == 'true'
+    debug_mode = os.environ.get('FLASK_DEBUG', 'False').lower() == 'true'
     # Default to 8080 to avoid conflicts with macOS AirPlay Receiver on port 5000
     port = int(os.environ.get('PORT', 8080))
     
