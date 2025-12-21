@@ -26,10 +26,12 @@ ENV FLASK_APP=run.py
 ENV PYTHONUNBUFFERED=1
 
 # Run migrations and start server
-# If migrations don't exist, initialize them first, then upgrade
-CMD if [ ! -d "migrations/versions" ] || [ -z "$(ls -A migrations/versions 2>/dev/null)" ]; then \
-      flask db init || true; \
-      flask db migrate -m "Initial migration" || true; \
+# Check if migrations are properly initialized (env.py exists)
+# If not, remove .gitkeep if present and initialize migrations
+CMD if [ ! -f "migrations/env.py" ]; then \
+      rm -f migrations/.gitkeep 2>/dev/null || true; \
+      flask db init; \
+      flask db migrate -m "Initial migration"; \
     fi && \
     flask db upgrade && \
     gunicorn -w 4 -b 0.0.0.0:8080 --timeout 120 run:app
