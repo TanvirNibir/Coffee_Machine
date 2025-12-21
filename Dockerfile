@@ -26,5 +26,11 @@ ENV FLASK_APP=run.py
 ENV PYTHONUNBUFFERED=1
 
 # Run migrations and start server
-CMD flask db upgrade && gunicorn -w 4 -b 0.0.0.0:8080 --timeout 120 run:app
+# If migrations don't exist, initialize them first, then upgrade
+CMD if [ ! -d "migrations/versions" ] || [ -z "$(ls -A migrations/versions 2>/dev/null)" ]; then \
+      flask db init || true; \
+      flask db migrate -m "Initial migration" || true; \
+    fi && \
+    flask db upgrade && \
+    gunicorn -w 4 -b 0.0.0.0:8080 --timeout 120 run:app
 

@@ -98,14 +98,27 @@ def create_app(config_name='development'):
     # Only use create_all() for development/testing
     with app.app_context():
         from app.models import MenuItem, Inventory, User, ShopConfig
-        # Only create tables if using SQLite (dev) or if tables don't exist
+        from sqlalchemy import inspect
+        
+        # Only create tables if using SQLite (dev)
         db_url = app.config['SQLALCHEMY_DATABASE_URI']
         if db_url.startswith('sqlite'):
             db.create_all()
-        # Initialize default data separately
-        _initialize_default_data()
-        # Ensure shop config exists
-        ShopConfig.get_config()
+        
+        # Only initialize data if tables exist (migrations have been run)
+        # This prevents errors during initial deployment when migrations haven't run yet
+        inspector = inspect(db.engine)
+        tables_exist = inspector.has_table('users') and inspector.has_table('menu_items')
+        
+        if tables_exist:
+            # Initialize default data separately
+            _initialize_default_data()
+            # Ensure shop config exists
+            ShopConfig.get_config()
+        else:
+            # Tables don't exist yet - migrations need to run first
+            # This is expected on first deployment
+            app.logger.info("Database tables not found - migrations need to run before initialization")
     
     return app
 
@@ -113,19 +126,24 @@ def _initialize_default_data():
     """Initialize database with default menu items, inventory, and admin user."""
     from app.models import MenuItem, Inventory, User
     
-    # Always ensure admin user exists (separate from menu initialization)
-    if User.query.filter_by(username='admin').first() is None:
-        default_manager = User(
-            username='admin',
-            role='manager',
-            is_active=True
-        )
-        default_manager.set_password('admin123')  # Should be changed on first login
-        db.session.add(default_manager)
-        db.session.commit()
+    try:
+        # Always ensure admin user exists (separate from menu initialization)
+        if User.query.filter_by(username='admin').first() is None:
+            default_manager = User(
+                username='admin',
+                role='manager',
+                is_active=True
+            )
+            default_manager.set_password('admin123')  # Should be changed on first login
+            db.session.add(default_manager)
+            db.session.commit()
+    except Exception as e:
+        app.logger.warning(f"Failed to initialize admin user: {e}")
+        db.session.rollback()
     
-    # Initialize menu items only if none exist
-    if MenuItem.query.count() == 0:
+    try:
+        # Initialize menu items only if none exist
+        if MenuItem.query.count() == 0:
         default_items = [
             # Coffee items
             MenuItem(name="latte", category="coffee", water=200, milk=150, coffee=24, cost=2.5, is_available=True),
@@ -154,17 +172,24 @@ def _initialize_default_data():
             MenuItem(name="brownie", category="snack", water=0, milk=0, coffee=0, cost=2.5, is_available=True),
         ]
         
-        for item_data in default_items:
-            db.session.add(item_data)
-        db.session.commit()
+            for item_data in default_items:
+                db.session.add(item_data)
+            db.session.commit()
+    except Exception as e:
+        app.logger.warning(f"Failed to initialize menu items: {e}")
+        db.session.rollback()
     
-    # Default inventory (only if it doesn't exist)
-    if Inventory.query.first() is None:
-        default_inventory = Inventory(
-            water=300,
-            milk=200,
-            coffee=100
-        )
-        db.session.add(default_inventory)
-        db.session.commit()
+    try:
+        # Default inventory (only if it doesn't exist)
+        if Inventory.query.first() is None:
+            default_inventory = Inventory(
+                water=300,
+                milk=200,
+                coffee=100
+            )
+            db.session.add(default_inventory)
+            db.session.commit()
+    except Exception as e:
+        app.logger.warning(f"Failed to initialize inventory: {e}")
+        db.session.rollback()
 
