@@ -927,7 +927,8 @@ web_bp = Blueprint('web', __name__)
 @web_bp.route('/')
 def index():
     """Customer-facing ordering interface."""
-    return render_template('index.html')
+    total_orders = Transaction.query.filter_by(status='completed').count()
+    return render_template('index.html', total_orders=total_orders)
 
 @web_bp.route('/login')
 def login_page():

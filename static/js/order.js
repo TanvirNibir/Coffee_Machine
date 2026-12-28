@@ -183,7 +183,6 @@ async function loadMenu() {
         if (response.success) {
             menuItems = response.data;
             displayMenu(menuItems);
-            updateTotalOrders();
         } else {
             throw new Error(response.error || 'Failed to load menu');
         }
@@ -539,6 +538,7 @@ async function processPayment() {
             };
             
             showReceipt(receiptData);
+            addToTotalOrders(transactionIds.length || 1);
             
             MessageDisplay.show('success-message', 
                 `Order completed! ${change > 0 ? `Change: ${formatCurrency(change)}` : 'Thank you!'} ☕`);
@@ -570,9 +570,10 @@ async function processPayment() {
     }
 }
 
-function updateTotalOrders() {
+// The page loads with the current count; add the orders that were just placed.
+function addToTotalOrders(count) {
     const totalOrdersElement = document.getElementById('total-orders');
-    if (totalOrdersElement) totalOrdersElement.textContent = '0';
+    if (totalOrdersElement) totalOrdersElement.textContent = Number(totalOrdersElement.textContent) + count;
 }
 
 function capitalize(str) {

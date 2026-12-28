@@ -63,3 +63,15 @@ def test_admin_token_required(client):
     resp_ok = client.get('/api/admin/menu', headers={'X-CSRF-Token': csrf_token, 'X-Admin-Token': 'test-token'})
     assert resp_ok.status_code == 200
 
+
+def test_order_page_shows_order_count(client, app):
+    assert '<span id="total-orders">0</span>' in client.get('/').get_data(as_text=True)
+    with app.app_context():
+        item_id = MenuItem.query.first().id
+    resp = client.post(
+        '/api/order',
+        json={'items': [{'menu_item_id': item_id, 'quantity': 1}], 'amount_paid': 20, 'payment_method': 'card'},
+        headers={'X-CSRF-Token': fetch_csrf(client)},
+    )
+    assert resp.status_code == 201
+    assert '<span id="total-orders">1</span>' in client.get('/').get_data(as_text=True)
