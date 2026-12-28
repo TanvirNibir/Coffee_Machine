@@ -1,43 +1,41 @@
+{% set cfg = shop() %}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-static="{{ url_for('static', filename='') }}">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Coffee Machine{% endblock %}</title>
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Plus+Jakarta+Sans:ital,wght@0,200;0,300;0,400;0,500;0,600;0,700;0,800;1,200;1,300;1,400;1,500;1,600;1,700;1,800&family=JetBrains+Mono:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800&display=swap" rel="stylesheet">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="{{ cfg.primary_color }}">
+    <title>{% block title %}{{ cfg.shop_name }}{% endblock %}</title>
+    <link rel="icon" href="{{ url_for('static', filename='icons/icon.svg') }}" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/icon-180.png') }}">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    {% block extra_head %}{% endblock %}
+    {% block styles %}{% endblock %}
+    <style>:root { --brand: {{ cfg.primary_color }}; --on-brand: {{ cfg.on_primary }}; --shell: {{ cfg.shade(0.13, 0.62) }}; --shell-2: {{ cfg.shade(0.2, 0.55) }}; --shell-3: {{ cfg.shade(0.3, 0.45) }}; }</style>
 </head>
-<body>
-    {% if request.endpoint != 'web.admin' %}
-    <nav class="navbar" style="display: none;">
-        <div class="container">
-            <h1 class="logo">☕ Coffee Machine</h1>
-            <div class="nav-links">
-                <a href="{{ url_for('web.index') }}" class="nav-link">Order</a>
-                <a href="{{ url_for('web.admin') }}" class="nav-link">Admin</a>
+<body class="{% block body_class %}{% endblock %}">
+    {% block content %}{% endblock %}
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    {% if user and not mode %}
+    <dialog id="refund-dialog" class="dialog small">
+        <form>
+            <h2>Refund order</h2>
+            <p id="refund-text"></p>
+            <label class="field">Reason <input name="reason" maxlength="200" placeholder="Wrong drink, spilled, changed mind"></label>
+            <div class="dialog-actions">
+                <button type="button" class="btn" data-close>Cancel</button>
+                <button type="submit" class="btn danger solid">Refund order</button>
             </div>
-        </div>
-    </nav>
+        </form>
+    </dialog>
+    <div id="receipt" aria-hidden="true"></div>
     {% endif %}
-    
-    <main class="main-content">
-        {% block content %}{% endblock %}
-    </main>
-    
-    {% if request.endpoint != 'web.admin' %}
-    <footer class="footer" style="display: none;">
-        <div class="container">
-            <p>&copy; 2024 Coffee Machine Store. All rights reserved.</p>
-        </div>
-    </footer>
-    {% endif %}
-    
+
+    {% if user or mode %}<script type="application/json" id="shop-data">{{ cfg.to_dict()|tojson }}</script>{% endif %}
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
-    {% block extra_scripts %}{% endblock %}
+    <script src="{{ url_for('static', filename='js/art.js') }}"></script>
+    {% block scripts %}{% endblock %}
 </body>
 </html>
-

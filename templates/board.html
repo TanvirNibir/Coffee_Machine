@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Order screen, {{ cfg.shop_name }}{% endblock %}
+{% block body_class %}board-page{% endblock %}
+{% block content %}
+<main class="board">
+    <section class="board-making"><h1>We're making</h1><div class="numbers" id="board-making"></div>
+        <a class="board-exit" href="/">{{ cfg.shop_name }}</a></section>
+    <section class="board-ready"><h1>Ready for you</h1><div class="numbers" id="board-ready"></div></section>
+</main>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/queue.js') }}"></script>{% endblock %}

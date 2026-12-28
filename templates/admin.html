@@ -1,354 +1,195 @@
 {% extends "base.html" %}
-
-{% block title %}Admin Dashboard - Coffee Machine POS{% endblock %}
-
-{% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
-{% endblock %}
-
+{% block title %}Back office, {{ cfg.shop_name }}{% endblock %}
+{% block body_class %}office-page{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">{% endblock %}
+{% macro field(label, name, type='text', hint='') %}
+<label class="field">{{ label }} <input name="{{ name }}" type="{{ type }}" {{ kwargs|xmlattr }}>{% if hint %}<small>{{ hint }}</small>{% endif %}</label>
+{% endmacro %}
 {% block content %}
-<div class="admin-wrapper">
-    <!-- Admin Top Bar -->
-    <div class="admin-top-bar">
-        <div class="admin-top-left">
-            <h1 class="admin-logo">☕ Coffee Machine Admin</h1>
-        </div>
-        <div class="admin-top-right" style="display: flex; gap: 0.5rem; align-items: center;">
-            <button class="admin-nav-btn" onclick="window.location.href='/'" title="Go to POS">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-                    <polyline points="9 22 9 12 15 12 15 22"></polyline>
-                </svg>
-                POS System
-            </button>
-            <button class="admin-nav-btn" id="logout-btn" title="Logout">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-                    <polyline points="16 17 21 12 16 7"></polyline>
-                    <line x1="21" y1="12" x2="9" y2="12"></line>
-                </svg>
-                Logout
-            </button>
-        </div>
-    </div>
-
-    <!-- Messages -->
-    <div id="error-message" class="admin-message error-message" style="display: none;"></div>
-    <div id="success-message" class="admin-message success-message" style="display: none;"></div>
-
-    <!-- Main Admin Content -->
-    <div class="admin-container">
-        <!-- Dashboard Stats -->
-        <div class="admin-stats-grid">
-            <div class="admin-stat-card revenue">
-                <div class="stat-icon">
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <line x1="12" y1="1" x2="12" y2="23"></line>
-                        <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
-                    </svg>
-                </div>
-                <div class="stat-content">
-                    <div class="stat-label">Today's Revenue</div>
-                    <div class="stat-value" id="today-revenue">$0.00</div>
-                    <div class="stat-change positive">+0% from yesterday</div>
-                </div>
+<header class="bar">
+    <h1 data-shop-name>{{ cfg.shop_name }}</h1>
+    {% with here = 'office' %}{% include '_nav.html' %}{% endwith %}
+    <span class="offline-note" role="status">No connection</span>
+    <button type="button" class="bar-btn end" data-logout>Sign out</button>
+</header>
+<div class="office">
+    <nav class="rail" aria-label="Back office">
+        <a href="#sales">Sales</a>
+        <a href="#orders">Orders</a>
+        <a href="#menu">Menu</a>
+        <a href="#choices">Sizes and extras</a>
+        <a href="#stock">Stock <span id="stock-alert" class="count" hidden></span></a>
+        <a href="#staff">Staff</a>
+        <a href="#settings">Settings</a>
+    </nav>
+    <main>
+        <form class="period" id="period">
+            <div class="segmented" id="period-quick">
+                <button type="button" data-range="0,0">Today</button>
+                <button type="button" data-range="-1,-1">Yesterday</button>
+                <button type="button" data-range="-6,0">7 days</button>
+                <button type="button" data-range="-29,0">30 days</button>
             </div>
+            <label>From <input type="date" name="start" required></label>
+            <label>to <input type="date" name="end" required></label>
+        </form>
 
-            <div class="admin-stat-card orders">
-                <div class="stat-icon">
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="9" cy="21" r="1"></circle>
-                        <circle cx="20" cy="21" r="1"></circle>
-                        <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
-                    </svg>
-                </div>
-                <div class="stat-content">
-                    <div class="stat-label">Today's Orders</div>
-                    <div class="stat-value" id="today-orders">0</div>
-                    <div class="stat-change">All time: <span id="all-time-orders">0</span></div>
-                </div>
-            </div>
+        <section id="sales" hidden>
+            <div class="head"><h2>Sales</h2>
+                <div class="head-actions"><a class="btn" id="export-csv" download>Download CSV</a><a class="btn" id="export-pdf" download>Download PDF</a></div></div>
+            <div id="sales-body"></div>
+        </section>
 
-            <div class="admin-stat-card all-time">
-                <div class="stat-icon">
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-                    </svg>
-                </div>
-                <div class="stat-content">
-                    <div class="stat-label">All-Time Revenue</div>
-                    <div class="stat-value" id="all-time-revenue">$0.00</div>
-                    <div class="stat-change">Total transactions</div>
-                </div>
-            </div>
-        </div>
+        <section id="orders" hidden>
+            <div class="head"><h2>Orders</h2></div>
+            <div class="panel order-list" id="orders-body"></div>
+        </section>
 
-        <!-- Inventory Management Card -->
-        <div class="admin-card">
-            <div class="admin-card-header">
-                <h2 class="admin-card-title">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M20 7h-4M4 7h4m0 0V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m0 0v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7"></path>
-                    </svg>
-                    Inventory Management
-                </h2>
-            </div>
-            <div class="admin-card-body">
-                <div class="inventory-grid" id="inventory-display">
-                    <div class="loading">Loading inventory...</div>
-                </div>
-                
-                <div class="inventory-controls-section">
-                    <h3 class="section-subtitle">Add Resources</h3>
-                    <div class="inventory-form-grid">
-                        <div class="form-field">
-                            <label class="form-label">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
-                                </svg>
-                                Water (ml)
-                            </label>
-                            <input type="number" id="add-water" min="0" value="0" class="admin-input" placeholder="0">
-                        </div>
-                        <div class="form-field">
-                            <label class="form-label">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
-                                </svg>
-                                Milk (ml)
-                            </label>
-                            <input type="number" id="add-milk" min="0" value="0" class="admin-input" placeholder="0">
-                        </div>
-                        <div class="form-field">
-                            <label class="form-label">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
-                                </svg>
-                                Coffee (g)
-                            </label>
-                            <input type="number" id="add-coffee" min="0" value="0" class="admin-input" placeholder="0">
-                        </div>
+        <section id="menu" hidden>
+            <div class="head"><h2>Menu</h2><button type="button" class="btn primary" id="add-item">Add item</button></div>
+            <div id="menu-body"></div>
+        </section>
+
+        <section id="choices" hidden>
+            <div class="head"><div><h2>Sizes and extras</h2><p class="muted">Staff pick these when they tap a drink on the ticket. The first answer is the usual one.</p></div>
+                <button type="button" class="btn primary" id="save-choices">Save changes</button></div>
+            <div class="groups" id="choices-body"></div>
+            <button type="button" class="btn" id="add-group">Add a choice</button>
+        </section>
+
+        <section id="stock" hidden>
+            <div class="head"><h2>Stock</h2></div>
+            <div id="stock-body"></div>
+            <div class="columns">
+                <form class="panel form" id="delivery-form">
+                    <h3>Add a delivery</h3>
+                    <div class="field-row three">
+                        {{ field('Water, ml', 'water', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
+                        {{ field('Milk, ml', 'milk', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
+                        {{ field('Coffee, g', 'coffee', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
                     </div>
-                    <button id="add-resources-btn" class="admin-btn admin-btn-primary">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <line x1="12" y1="5" x2="12" y2="19"></line>
-                            <line x1="5" y1="12" x2="19" y2="12"></line>
-                        </svg>
-                        Add Resources
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Shop Settings Card (Manager only) -->
-        <div class="admin-card" id="shop-settings-card" style="display: none;">
-            <div class="admin-card-header">
-                <h2 class="admin-card-title">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="12" cy="12" r="3"></circle>
-                        <path d="M12 1v6m0 6v6M5.64 5.64l4.24 4.24m4.24 4.24l4.24 4.24M1 12h6m6 0h6M5.64 18.36l4.24-4.24m4.24-4.24l4.24-4.24"></path>
-                    </svg>
-                    Shop Settings
-                </h2>
-            </div>
-            <div class="admin-card-body">
-                <form id="shop-config-form">
-                    <div class="form-row">
-                        <div class="form-field">
-                            <label class="form-label">Shop Name</label>
-                            <input type="text" id="shop-name" class="admin-input" placeholder="Coffee Machine">
-                        </div>
-                        <div class="form-field">
-                            <label class="form-label">Primary Color (Hex)</label>
-                            <input type="color" id="primary-color" class="admin-input" value="#6F4E37">
-                        </div>
+                    <button type="submit" class="btn primary">Add delivery</button>
+                </form>
+                <form class="panel form" id="count-form">
+                    <h3>Correct the count</h3>
+                    <div class="field-row three">
+                        {{ field('Water, ml', 'water', 'number', min=0, step=1, required=True) }}
+                        {{ field('Milk, ml', 'milk', 'number', min=0, step=1, required=True) }}
+                        {{ field('Coffee, g', 'coffee', 'number', min=0, step=1, required=True) }}
                     </div>
-                    <div class="form-row">
-                        <div class="form-field">
-                            <label class="form-label">Logo URL</label>
-                            <input type="url" id="logo-url" class="admin-input" placeholder="https://example.com/logo.png">
-                        </div>
-                        <div class="form-field">
-                            <label class="form-label">Currency Symbol</label>
-                            <input type="text" id="currency-symbol" class="admin-input" value="$" maxlength="5">
-                        </div>
+                    <div class="field-row three">
+                        {{ field('Warn below, ml', 'low_water', 'number', min=0, step=1, required=True, **{'aria-label': 'Warn when water is below, ml'}) }}
+                        {{ field('Warn below, ml', 'low_milk', 'number', min=0, step=1, required=True, **{'aria-label': 'Warn when milk is below, ml'}) }}
+                        {{ field('Warn below, g', 'low_coffee', 'number', min=0, step=1, required=True, **{'aria-label': 'Warn when coffee is below, g'}) }}
                     </div>
-                    <div class="form-row">
-                        <div class="form-field">
-                            <label class="form-label">Address</label>
-                            <input type="text" id="shop-address" class="admin-input" placeholder="123 Coffee Street">
-                        </div>
-                        <div class="form-field">
-                            <label class="form-label">Phone</label>
-                            <input type="tel" id="shop-phone" class="admin-input" placeholder="(555) 123-4567">
-                        </div>
-                    </div>
-                    <div class="form-row">
-                        <div class="form-field">
-                            <label class="form-label">Email</label>
-                            <input type="email" id="shop-email" class="admin-input" placeholder="info@shop.com">
-                        </div>
-                        <div class="form-field">
-                            <label class="form-label">Tax Rate (%)</label>
-                            <input type="number" id="tax-rate" class="admin-input" step="0.01" min="0" max="100" value="8">
-                        </div>
-                    </div>
-                    <button type="submit" class="admin-btn admin-btn-primary">Save Settings</button>
+                    <button type="submit" class="btn primary">Save count</button>
                 </form>
             </div>
-        </div>
+            <h3 class="sub">Counted items</h3>
+            <div id="pieces-body"></div>
+        </section>
 
-        <!-- Menu Management Card -->
-        <div class="admin-card">
-            <div class="admin-card-header">
-                <h2 class="admin-card-title">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path>
-                        <line x1="3" y1="6" x2="21" y2="6"></line>
-                        <path d="M16 10a4 4 0 0 1-8 0"></path>
-                    </svg>
-                    Menu Management
-                </h2>
-                <button id="add-menu-item-btn" class="admin-btn admin-btn-primary">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <line x1="12" y1="5" x2="12" y2="19"></line>
-                        <line x1="5" y1="12" x2="19" y2="12"></line>
-                    </svg>
-                    Add New Item
-                </button>
-            </div>
-            <div class="admin-card-body">
-                <div class="menu-items-grid" id="menu-list">
-                    <div class="loading">Loading menu...</div>
-                </div>
-            </div>
-        </div>
+        <section id="staff" hidden>
+            <div class="head"><h2>Staff</h2><button type="button" class="btn primary" id="add-staff">Add person</button></div>
+            <div id="staff-body" data-me="{{ user.id }}"></div>
+        </section>
 
-        <!-- Recent Transactions Card -->
-        <div class="admin-card">
-            <div class="admin-card-header">
-                <h2 class="admin-card-title">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-                    </svg>
-                    Recent Transactions
-                </h2>
-                <div style="display: flex; gap: 0.5rem;">
-                    <button id="export-csv-btn" class="admin-btn admin-btn-secondary" title="Export CSV">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                            <polyline points="7 10 12 15 17 10"></polyline>
-                            <line x1="12" y1="15" x2="12" y2="3"></line>
-                        </svg>
-                        CSV
-                    </button>
-                    <button id="export-pdf-btn" class="admin-btn admin-btn-secondary" title="Export PDF">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                            <polyline points="14 2 14 8 20 8"></polyline>
-                            <line x1="16" y1="13" x2="8" y2="13"></line>
-                            <line x1="16" y1="17" x2="8" y2="17"></line>
-                            <polyline points="10 9 9 9 8 9"></polyline>
-                        </svg>
-                        PDF
-                    </button>
-                </div>
-            </div>
-            <div class="admin-card-body">
-                <div class="transactions-table-container">
-                    <table class="transactions-table">
-                        <thead>
-                            <tr>
-                                <th>ID</th>
-                                <th>Item</th>
-                                <th>Amount</th>
-                                <th>Payment</th>
-                                <th>Date</th>
-                                <th>Status</th>
-                            </tr>
-                        </thead>
-                        <tbody id="transactions-list">
-                            <tr>
-                                <td colspan="6" class="loading">Loading transactions...</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Menu Item Modal -->
-<div id="menu-item-modal" class="admin-modal" style="display: none;">
-    <div class="admin-modal-content">
-        <div class="admin-modal-header">
-            <h3 id="modal-title">Add Menu Item</h3>
-            <span class="close-modal">&times;</span>
-        </div>
-        <form id="menu-item-form" class="admin-modal-body">
-            <input type="hidden" id="menu-item-id">
-            
-            <div class="form-row">
-                <div class="form-field">
-                    <label class="form-label">Item Name *</label>
-                    <input type="text" id="menu-item-name" required class="admin-input" placeholder="e.g., Latte">
-                </div>
-                <div class="form-field">
-                    <label class="form-label">Category *</label>
-                    <select id="menu-item-category" required class="admin-input">
-                        <option value="coffee">Coffee</option>
-                        <option value="tea">Tea</option>
-                        <option value="snack">Snack</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="form-row">
-                <div class="form-field">
-                    <label class="form-label">Water (ml) *</label>
-                    <input type="number" id="menu-item-water" min="0" required class="admin-input" placeholder="0">
-                </div>
-                <div class="form-field">
-                    <label class="form-label">Milk (ml) *</label>
-                    <input type="number" id="menu-item-milk" min="0" required class="admin-input" placeholder="0">
-                </div>
-                <div class="form-field">
-                    <label class="form-label">Coffee (g) *</label>
-                    <input type="number" id="menu-item-coffee" min="0" required class="admin-input" placeholder="0">
-                </div>
-            </div>
-
-            <div class="form-row">
-                <div class="form-field">
-                    <label class="form-label">Price ($) *</label>
-                    <input type="number" id="menu-item-cost" min="0" step="0.01" required class="admin-input" placeholder="0.00">
-                </div>
-                <div class="form-field">
-                    <label class="form-label">Status</label>
-                    <div class="toggle-switch">
-                        <input type="checkbox" id="menu-item-available" checked>
-                        <label for="menu-item-available" class="toggle-label">
-                            <span class="toggle-text">Available</span>
-                        </label>
+        <section id="settings" hidden>
+            <div class="head"><h2>Settings</h2></div>
+            <form id="settings-form" class="settings">
+                <fieldset class="panel form">
+                    <legend>Shop</legend>
+                    {{ field('Shop name', 'shop_name', required=True, maxlength=200) }}
+                    <div class="field-row">
+                        {{ field('Brand colour', 'primary_color', 'color') }}
+                        {{ field('Time zone', 'timezone', list='timezones', required=True) }}
                     </div>
-                </div>
-            </div>
-
-            <div class="admin-modal-footer">
-                <button type="button" id="cancel-menu-item" class="admin-btn admin-btn-secondary">Cancel</button>
-                <button type="submit" class="admin-btn admin-btn-primary">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <polyline points="20 6 9 17 4 12"></polyline>
-                    </svg>
-                    Save Item
-                </button>
-            </div>
-        </form>
-    </div>
+                    <datalist id="timezones"></datalist>
+                </fieldset>
+                <fieldset class="panel form">
+                    <legend>Prices and tax</legend>
+                    <div class="field-row">
+                        {{ field('Currency symbol', 'currency_symbol', required=True, maxlength=5) }}
+                        {{ field('Tax name', 'tax_label', required=True, maxlength=20) }}
+                        {{ field('Tax rate, %', 'tax_rate', 'number', min=0, max=99.99, step=0.01, required=True) }}
+                    </div>
+                    <label class="check"><input type="checkbox" name="prices_include_tax"> Menu prices already include tax</label>
+                    {{ field('Biggest discount a cashier can give, %', 'cashier_discount_limit', 'number', min=0, max=100, step=1, required=True) }}
+                    <label class="check"><input type="checkbox" name="block_when_out"> Stop selling a drink when its water, milk or coffee count runs out</label>
+                </fieldset>
+                <fieldset class="panel form">
+                    <legend>Receipt</legend>
+                    {{ field('Address', 'address', maxlength=500) }}
+                    <div class="field-row">
+                        {{ field('Phone', 'phone', 'tel', maxlength=50) }}
+                        {{ field('Email', 'email', 'email', maxlength=100) }}
+                        {{ field('Business or tax ID', 'business_id', maxlength=50) }}
+                    </div>
+                    {{ field('Logo link', 'logo_url', 'url', placeholder='https://') }}
+                    {{ field('Message at the bottom', 'receipt_footer', maxlength=200, placeholder='Thank you, see you soon') }}
+                </fieldset>
+                <button type="submit" class="btn primary big">Save settings</button>
+            </form>
+        </section>
+    </main>
 </div>
-{% endblock %}
 
-{% block extra_scripts %}
+<dialog id="item-dialog" class="dialog">
+    <form>
+        <div class="item-head"><div id="item-art" aria-hidden="true"></div>
+            <div><h2 id="item-title" tabindex="-1" autofocus></h2>
+                <div class="item-pic"><label class="btn">Use your own photo<input type="file" id="item-photo" accept="image/*" class="sr"></label>
+                <button type="button" class="btn" id="item-nophoto">Remove photo</button></div></div></div>
+        <div class="gallery" id="gallery" role="radiogroup" aria-label="Picture"></div>
+        <div class="field-row">
+            {{ field('Name', 'name', required=True, maxlength=100, autocomplete='off') }}
+            {{ field('Section', 'category', required=True, maxlength=50, list='sections', autocomplete='off') }}
+        </div>
+        <datalist id="sections"></datalist>
+        <div class="field-row">
+            <label class="field"><span>Price, <span data-currency></span></span> <input name="cost" type="number" min="0" step="0.01" required inputmode="decimal"></label>
+            {{ field('Pieces in stock', 'stock', 'number', 'Leave empty if you do not count this', min=0, step=1, inputmode='numeric') }}
+        </div>
+        <fieldset>
+            <legend class="group-title">Used per serving</legend>
+            <div class="field-row">
+                {{ field('Water, ml', 'water', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
+                {{ field('Milk, ml', 'milk', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
+                {{ field('Coffee, g', 'coffee', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
+            </div>
+        </fieldset>
+        <label class="check"><input type="checkbox" name="is_available"> Show on the till</label>
+        <div class="dialog-actions">
+            <button type="button" class="btn danger left" id="delete-item">Delete</button>
+            <button type="button" class="btn" data-close>Cancel</button>
+            <button type="submit" class="btn primary">Save item</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="staff-dialog" class="dialog small">
+    <form>
+        <h2 id="staff-title"></h2>
+        {{ field('Username', 'username', required=True, maxlength=80, autocomplete='off', autocapitalize='none') }}
+        <label class="field">Role <select name="role"><option value="cashier">Cashier: sells and prints</option><option value="manager">Manager: everything</option></select></label>
+        {{ field('Temporary password', 'password', 'password', 'At least 8 characters. They choose their own when they sign in.', minlength=8, autocomplete='new-password') }}
+        <label class="check"><input type="checkbox" name="is_active"> Can sign in</label>
+        <div class="dialog-actions">
+            <button type="button" class="btn" data-close>Cancel</button>
+            <button type="submit" class="btn primary">Save person</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="confirm-dialog" class="dialog small">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="dialog-actions">
+        <button type="button" class="btn" data-close>Keep it</button>
+        <button type="button" class="btn danger solid" id="confirm-yes">Delete</button>
+    </div>
+</dialog>
+{% endblock %}
+{% block scripts %}
 <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
 {% endblock %}

@@ -1,954 +1,825 @@
-"""
-API and web routes for the Coffee Machine application.
-RESTful API design with proper error handling.
-"""
-from flask import Blueprint, request, jsonify, render_template, session, current_app, g, redirect, url_for, Response
-from app import db
-from app.models import MenuItem, Inventory, Transaction, User, ShopConfig
-from app.services import OrderService, InventoryService, ReportService, TAX_RATE, quantize_amount
-from app.printing import generate_receipt
-from decimal import Decimal, InvalidOperation
-from datetime import datetime
-from typing import Dict, Any, Tuple, Callable
-import functools
-import secrets
+"""HTTP layer: JSON API under /api and the HTML pages."""
+import base64
+import binascii
 import csv
+import functools
+import hmac
 import io
-from reportlab.lib.pagesizes import letter
+import re
+import secrets
+import time
+from collections import defaultdict, deque
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Any, Callable, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
+from flask import (Blueprint, Response, current_app, g, jsonify, redirect, render_template, request, session,
+                   url_for)
 from reportlab.lib import colors
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.units import inch
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from werkzeug.exceptions import HTTPException
 
+from app import db
+from app.database import seed_defaults
+from app.models import Inventory, MenuItem, Option, OptionGroup, Order, ShopConfig, User, utcnow
+from app.printing import generate_receipt
+from app.services import INGREDIENTS, OrderError, OrderService, ReportService, quantize_amount
 
-# API Blueprint
 api_bp = Blueprint('api', __name__)
+web_bp = Blueprint('web', __name__)
 
 WRITE_METHODS = {'POST', 'PUT', 'PATCH', 'DELETE'}
-ALLOWED_PAYMENT_METHODS = {'coins', 'cash', 'card'}
-STATE_CHANGING_METHODS = {'POST', 'PUT', 'DELETE', 'PATCH'}
+PAYMENT_METHODS = {'cash', 'card', 'coins'}  # 'coins' is no longer offered by the till
+ORDER_TYPES = {'dine-in', 'take-away'}
+ROLES = {'cashier', 'manager'}
+OLD_DEFAULT_PASSWORD = 'admin123'
+MIN_PASSWORD = 8
+MAX_AMOUNT = Decimal('99999999.99')
+MAX_PHOTO = 400_000  # characters of data URL; the browser shrinks photos before sending
+PHOTO = re.compile(r'data:(image/(?:webp|jpeg|png));base64,([A-Za-z0-9+/]+=*)')
 
 
-def _validate_positive_int(value: Any, field: str) -> Tuple[bool, Any]:
+class BadInput(ValueError):
+    """Invalid request data. The message is shown to staff."""
+
+
+# --- responses -------------------------------------------------------------
+
+def ok(data: Any = None, message: Optional[str] = None, status: int = 200, **extra):
+    body = {'success': True, **extra}
+    if data is not None:
+        body['data'] = data
+    if message:
+        body['message'] = message
+    return jsonify(body), status
+
+
+def fail(error: str, status: int):
+    return jsonify({'success': False, 'error': error}), status
+
+
+@api_bp.errorhandler(BadInput)
+def _bad_input(error):
+    db.session.rollback()
+    return fail(str(error), 400)
+
+
+@api_bp.errorhandler(OrderError)
+def _order_error(error):
+    return fail(str(error), error.status)
+
+
+@api_bp.errorhandler(HTTPException)
+def _http_error(error):
+    return fail(error.description, error.code)
+
+
+@api_bp.errorhandler(Exception)
+def _unexpected(error):
+    db.session.rollback()
+    current_app.logger.exception('Unhandled error on %s %s', request.method, request.path)
+    return fail('Something went wrong on the server. Nothing was saved.', 500)
+
+
+# --- input -----------------------------------------------------------------
+
+def body() -> Dict:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise BadInput('No data provided')
+    return data
+
+
+def as_int(value: Any, field: str, low: int = 0, high: int = 10_000_000) -> int:
     try:
-        parsed = int(value)
+        number = int(value)
     except (TypeError, ValueError):
-        return False, f'{field} must be an integer'
-    if parsed < 0:
-        return False, f'{field} must be non-negative'
-    return True, parsed
+        raise BadInput(f'{field} must be a whole number')
+    if not low <= number <= high:
+        raise BadInput(f'{field} must be at least {low}' if number < low else f'{field} is too large')
+    return number
 
 
-def _parse_decimal_field(value: Any, field: str) -> Tuple[bool, Decimal]:
+def as_decimal(value: Any, field: str) -> Decimal:
     try:
-        dec_value = quantize_amount(Decimal(str(value)))
-    except (InvalidOperation, ValueError, TypeError):
-        return False, Decimal('0')
-    if dec_value < 0:
-        return False, Decimal('0')
-    return True, dec_value
+        number = Decimal(str(value))
+    except InvalidOperation:
+        raise BadInput(f'{field} must be a number')
+    if not number.is_finite() or number < 0 or number > MAX_AMOUNT:
+        raise BadInput(f'{field} must be a positive number')
+    return number
 
 
-def _get_or_create_csrf_token() -> str:
-    """Ensure a CSRF token exists in the session."""
-    token = session.get('csrf_token')
-    if not token:
-        token = secrets.token_hex(16)
-        session['csrf_token'] = token
-    return token
+def as_text(value: Any, field: str, limit: int, required: bool = False) -> Optional[str]:
+    cleaned = '' if value is None else str(value).strip()
+    if required and not cleaned:
+        raise BadInput(f'{field} is required')
+    if len(cleaned) > limit:
+        raise BadInput(f'{field} can be at most {limit} characters')
+    return cleaned or None
 
 
-def _require_csrf() -> Tuple[bool, Any]:
-    """Validate CSRF token for state-changing requests."""
-    if request.method not in WRITE_METHODS:
-        return True, None, None
-    token = session.get('csrf_token')
-    header = request.headers.get('X-CSRF-Token')
-    if not token or not header or header != token:
-        return False, jsonify({'success': False, 'error': 'Invalid or missing CSRF token'}), 403
-    return True, None, None
+def as_list(value: Any, field: str) -> List:
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > 50:
+        raise BadInput(f'{field} must be a list')
+    return value
 
 
-def _get_current_user():
-    """Get current logged-in user from session."""
-    user_id = session.get('user_id')
-    if user_id:
-        return User.query.get(user_id)
-    return None
+def as_password(value: Any) -> str:
+    password = value if isinstance(value, str) else ''
+    if len(password) < MIN_PASSWORD:
+        raise BadInput(f'Use a password of at least {MIN_PASSWORD} characters')
+    if len(password.encode('utf-8')) > 72:
+        raise BadInput('That password is too long')
+    if password == OLD_DEFAULT_PASSWORD:
+        raise BadInput('That password is public. Choose another one')
+    return password
 
 
-def _require_login():
-    """Ensure user is logged in."""
-    user = _get_current_user()
-    if not user or not user.is_active:
-        return False, jsonify({'success': False, 'error': 'Authentication required'}), 401
-    return True, user, None
+def report_period():
+    """start_date and end_date from the query string; both default to today."""
+    today = ReportService.shop_today()
+    try:
+        start = date.fromisoformat(request.args.get('start_date') or today.isoformat())
+        end = date.fromisoformat(request.args.get('end_date') or start.isoformat())
+    except ValueError:
+        raise BadInput('Dates must look like 2026-01-31')
+    if end < start:
+        raise BadInput('The end date is before the start date')
+    if end - start > timedelta(days=3660):
+        raise BadInput('Choose a period of ten years or less')
+    return start, end
 
 
-def _require_role(required_role: str):
-    """Ensure user has required role (manager for admin operations)."""
-    valid, user_or_resp, status = _require_login()
-    if not valid:
-        return valid, user_or_resp, status
-    user = user_or_resp
-    # Managers can do everything, so allow manager role for any required_role
-    if user.role != required_role and user.role != 'manager':
-        return False, jsonify({'success': False, 'error': 'Insufficient permissions'}), 403
-    return True, user, None
+# --- access ----------------------------------------------------------------
+
+def _csrf_token() -> str:
+    if 'csrf_token' not in session:
+        session['csrf_token'] = secrets.token_hex(16)
+    return session['csrf_token']
 
 
-def _require_admin():
-    """Legacy admin token check (for backward compatibility)."""
-    admin_token = current_app.config.get('ADMIN_TOKEN')
-    header_token = request.headers.get('X-Admin-Token')
-    # If using token auth, check token; otherwise check session
-    if admin_token and header_token:
-        if header_token == admin_token:
-            return True, None, None
-    # Fall back to session-based auth
-    return _require_role('manager')
-
-
-def csrf_protected(func: Callable):
-    """Decorator to enforce CSRF on mutating endpoints."""
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        valid, resp, status = _require_csrf()
-        if not valid:
-            return resp, status
-        return func(*args, **kwargs)
-    return wrapper
-
-
-def admin_protected(func: Callable):
-    """Decorator to protect admin endpoints (requires manager role or admin token)."""
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        valid, resp, status = _require_admin()
-        if not valid:
-            return resp, status
-        # Store user in g for route access
-        if resp:
-            g.current_user = resp
-        return func(*args, **kwargs)
-    return wrapper
-
-
-def manager_required(func: Callable):
-    """Decorator requiring manager role."""
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        valid, resp, status = _require_role('manager')
-        if not valid:
-            return resp, status
-        g.current_user = resp  # Attach user to g for route access
-        return func(*args, **kwargs)
-    return wrapper
-
-
-def login_required(func: Callable):
-    """Decorator requiring any authenticated user."""
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        valid, resp, status = _require_login()
-        if not valid:
-            return resp, status
-        g.current_user = resp
-        return func(*args, **kwargs)
-    return wrapper
+def _current_user() -> Optional[User]:
+    user = db.session.get(User, session['user_id']) if session.get('user_id') else None
+    return user if user and user.is_active else None
 
 
 @api_bp.before_request
-def ensure_csrf_token():
-    """Guarantee CSRF token exists for every API interaction."""
-    _get_or_create_csrf_token()
+def _check_csrf():
+    expected = _csrf_token()
+    if request.method in WRITE_METHODS:
+        if not hmac.compare_digest(request.headers.get('X-CSRF-Token', '').encode(), expected.encode()):
+            return fail('Invalid or missing CSRF token', 403)
+
+
+def _has_admin_token() -> bool:
+    token = current_app.config.get('ADMIN_TOKEN')
+    return bool(token) and hmac.compare_digest(request.headers.get('X-Admin-Token', '').encode(), token.encode())
+
+
+def login_required(func: Callable = None, *, manager: bool = False):
+    """Any signed-in staff member, or only managers (or the ADMIN_TOKEN header)."""
+    if func is None:
+        return functools.partial(login_required, manager=manager)
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        g.current_user = _current_user()
+        if manager and _has_admin_token():
+            return func(*args, **kwargs)
+        if g.current_user is None:
+            return fail('Sign in to continue', 401)
+        if g.current_user.must_change_password:
+            return fail('Choose a new password first', 403)
+        if manager and not g.current_user.is_manager:
+            return fail('Only a manager can do this', 403)
+        return func(*args, **kwargs)
+    return wrapper
+
+
+class LoginThrottle:
+    """Slows password guessing. Kept in memory, so each worker counts separately."""
+    LIMIT, WINDOW = 8, 300
+
+    def __init__(self):
+        self._failures = defaultdict(deque)
+
+    def blocked(self, key) -> bool:
+        attempts = self._failures.get(key)
+        while attempts and attempts[0] < time.monotonic() - self.WINDOW:
+            attempts.popleft()
+        if not attempts:
+            self._failures.pop(key, None)
+            return False
+        return len(attempts) >= self.LIMIT
+
+    def failed(self, key) -> None:
+        self._failures[key].append(time.monotonic())
+
+    def reset(self, key) -> None:
+        self._failures.pop(key, None)
+
+
+throttle = LoginThrottle()
+
+
+def _sign_in(user: User) -> str:
+    user.last_login = utcnow()
+    db.session.commit()
+    session.clear()
+    session.permanent = True
+    session['user_id'] = user.id
+    return _csrf_token()
 
 
 @api_bp.route('/csrf-token', methods=['GET'])
 def get_csrf_token():
-    """Expose CSRF token so frontend can include it in write requests."""
-    token = _get_or_create_csrf_token()
-    return jsonify({'success': True, 'csrf_token': token}), 200
-
-@api_bp.route('/menu', methods=['GET'])
-def get_menu():
-    """Get all available menu items."""
-    try:
-        items = OrderService.get_available_items()
-        return jsonify({
-            'success': True,
-            'data': items
-        }), 200
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+    return ok(csrf_token=_csrf_token())
 
 
-@api_bp.route('/menu/<int:item_id>', methods=['GET'])
-def get_menu_item(item_id):
-    """Get a specific menu item."""
-    try:
-        item = MenuItem.query.get_or_404(item_id)
-        return jsonify({
-            'success': True,
-            'data': item.to_dict()
-        }), 200
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 404
+@api_bp.route('/setup', methods=['POST'])
+def first_run_setup():
+    """Create the first manager. Only works while there are no accounts."""
+    if User.query.count():
+        return fail('This shop is already set up', 409)
+    data = body()
+    code = current_app.config.get('SETUP_CODE')
+    if code and not hmac.compare_digest(str(data.get('setup_code', '')).strip().encode(), code.encode()):
+        return fail('That setup code is not right', 403)
+    user = User(username=as_text(data.get('username'), 'Username', 80, required=True), role='manager')
+    user.set_password(as_password(data.get('password')))
+    seed_defaults()
+    _apply_shop_config(ShopConfig.get_config(), data)
+    db.session.add(user)
+    db.session.commit()
+    return ok(user.to_dict(), status=201, csrf_token=_sign_in(user))
 
 
-@api_bp.route('/menu/<int:item_id>/check', methods=['GET'])
-def check_availability(item_id):
-    """Check if a menu item can be made."""
-    try:
-        available, message = OrderService.check_item_availability(item_id)
-        return jsonify({
-            'success': True,
-            'available': available,
-            'message': message
-        }), 200
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-
-@api_bp.route('/order', methods=['POST'])
-@csrf_protected
-def create_order():
-    """Create a new order."""
-    try:
-        data = request.get_json()
-        
-        if not data:
-            return jsonify({
-                'success': False,
-                'error': 'No data provided'
-            }), 400
-        
-        items = data.get('items')
-        amount_paid = data.get('amount_paid')
-        payment_method = data.get('payment_method', 'coins').lower()
-        
-        if not items or not isinstance(items, list):
-            return jsonify({'success': False, 'error': 'items must be a non-empty list'}), 400
-        
-        if payment_method not in ALLOWED_PAYMENT_METHODS:
-            return jsonify({'success': False, 'error': f'payment_method must be one of {ALLOWED_PAYMENT_METHODS}'}), 400
-        
-        try:
-            amount_paid = quantize_amount(Decimal(str(amount_paid)))
-        except (InvalidOperation, ValueError, TypeError):
-            return jsonify({'success': False, 'error': 'Invalid amount_paid format'}), 400
-        
-        validated_items = []
-        for item in items:
-            try:
-                menu_item_id = int(item.get('menu_item_id'))
-                quantity = int(item.get('quantity', 1))
-            except (TypeError, ValueError):
-                return jsonify({'success': False, 'error': 'menu_item_id and quantity must be integers'}), 400
-            
-            if menu_item_id <= 0 or quantity <= 0:
-                return jsonify({'success': False, 'error': 'menu_item_id and quantity must be positive'}), 400
-            
-            validated_items.append({'menu_item_id': menu_item_id, 'quantity': quantity})
-        
-        success, transaction_data, error = OrderService.process_cart(
-            validated_items, amount_paid, payment_method
-        )
-        
-        if success:
-            return jsonify({
-                'success': True,
-                'data': transaction_data,
-                'message': f'Order completed! Change: ${transaction_data["change_given"]:.2f}'
-            }), 201
-        else:
-            return jsonify({
-                'success': False,
-                'error': error
-            }), 400
-            
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-
-@api_bp.route('/inventory', methods=['GET'])
-def get_inventory():
-    """Get current inventory levels."""
-    try:
-        inventory = InventoryService.get_current_inventory()
-        return jsonify({
-            'success': True,
-            'data': inventory
-        }), 200
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-
-@api_bp.route('/inventory', methods=['PUT'])
-@csrf_protected
-@admin_protected
-def update_inventory():
-    """Update inventory levels (admin only)."""
-    try:
-        data = request.get_json()
-        
-        if not data:
-            return jsonify({
-                'success': False,
-                'error': 'No data provided'
-            }), 400
-        
-        for field in ['water', 'milk', 'coffee']:
-            if field in data:
-                valid, parsed = _validate_positive_int(data.get(field), field)
-                if not valid:
-                    return jsonify({'success': False, 'error': parsed}), 400
-                data[field] = parsed
-        
-        inventory = InventoryService.update_inventory(
-            water=data.get('water'),
-            milk=data.get('milk'),
-            coffee=data.get('coffee')
-        )
-        
-        return jsonify({
-            'success': True,
-            'data': inventory,
-            'message': 'Inventory updated successfully'
-        }), 200
-        
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-
-@api_bp.route('/inventory/add', methods=['POST'])
-@csrf_protected
-@admin_protected
-def add_to_inventory():
-    """Add resources to inventory."""
-    try:
-        data = request.get_json()
-        
-        if not data:
-            return jsonify({
-                'success': False,
-                'error': 'No data provided'
-            }), 400
-        
-        for field in ['water', 'milk', 'coffee']:
-            valid, parsed = _validate_positive_int(data.get(field, 0), field)
-            if not valid:
-                return jsonify({'success': False, 'error': parsed}), 400
-            data[field] = parsed
-        
-        inventory = InventoryService.add_to_inventory(
-            water=data.get('water', 0),
-            milk=data.get('milk', 0),
-            coffee=data.get('coffee', 0)
-        )
-        
-        return jsonify({
-            'success': True,
-            'data': inventory,
-            'message': 'Resources added successfully'
-        }), 200
-        
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-
-@api_bp.route('/reports/dashboard', methods=['GET'])
-@admin_protected
-def get_dashboard():
-    """Get dashboard statistics."""
-    try:
-        stats = ReportService.get_dashboard_stats()
-        return jsonify({
-            'success': True,
-            'data': stats
-        }), 200
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-
-@api_bp.route('/reports/sales', methods=['GET'])
-@admin_protected
-def get_sales_report():
-    """Get sales report."""
-    try:
-        start_date = request.args.get('start_date')
-        end_date = request.args.get('end_date')
-        
-        start = datetime.fromisoformat(start_date) if start_date else None
-        end = datetime.fromisoformat(end_date) if end_date else None
-        
-        report = ReportService.get_sales_report(start, end)
-        return jsonify({
-            'success': True,
-            'data': report
-        }), 200
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-
-@api_bp.route('/transactions', methods=['GET'])
-@admin_protected
-def get_transactions():
-    """Get recent transactions."""
-    try:
-        limit = request.args.get('limit', 50, type=int)
-        transactions = ReportService.get_recent_transactions(limit)
-        return jsonify({
-            'success': True,
-            'data': transactions
-        }), 200
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-
-@api_bp.route('/receipt/<int:transaction_id>/print', methods=['GET'])
-@login_required
-def print_receipt(transaction_id):
-    """Generate thermal receipt for a transaction."""
-    try:
-        transaction = Transaction.query.get_or_404(transaction_id)
-        shop_config = ShopConfig.get_config()
-        
-        # Build receipt items from transaction
-        items = [{
-            'name': transaction.menu_item.name,
-            'quantity': 1,
-            'price': float(transaction.menu_item.cost)
-        }]
-        
-        subtotal = Decimal(str(transaction.menu_item.cost))
-        tax_rate = shop_config.tax_rate
-        tax = quantize_amount(subtotal * tax_rate)
-        total = quantize_amount(subtotal + tax)
-        
-        receipt_bytes = generate_receipt(
-            shop_name=shop_config.shop_name,
-            address=shop_config.address,
-            phone=shop_config.phone,
-            receipt_number=transaction.id,
-            date=transaction.created_at,
-            items=items,
-            subtotal=subtotal,
-            tax=tax,
-            total=total,
-            amount_paid=transaction.amount_paid,
-            change=transaction.change_given,
-            payment_method=transaction.payment_method,
-            currency_symbol=shop_config.currency_symbol
-        )
-        
-        return Response(
-            receipt_bytes,
-            mimetype='application/octet-stream',
-            headers={
-                'Content-Disposition': f'attachment; filename=receipt_{transaction_id}.prn'
-            }
-        )
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
-
-
-@api_bp.route('/reports/export', methods=['GET'])
-@manager_required
-def export_report():
-    """Export sales report as CSV or PDF."""
-    try:
-        export_format = request.args.get('format', 'csv').lower()
-        start_date = request.args.get('start_date')
-        end_date = request.args.get('end_date')
-        
-        start = datetime.fromisoformat(start_date) if start_date else None
-        end = datetime.fromisoformat(end_date) if end_date else None
-        
-        report = ReportService.get_sales_report(start, end)
-        shop_config = ShopConfig.get_config()
-        
-        if export_format == 'csv':
-            return _generate_csv_report(report, shop_config, start, end)
-        elif export_format == 'pdf':
-            return _generate_pdf_report(report, shop_config, start, end)
-        else:
-            return jsonify({'success': False, 'error': 'Invalid format. Use csv or pdf'}), 400
-            
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
-
-
-def _generate_csv_report(report: Dict, shop_config: ShopConfig, start: datetime, end: datetime) -> Response:
-    """Generate CSV export."""
-    output = io.StringIO()
-    writer = csv.writer(output)
-    
-    # Header
-    writer.writerow([shop_config.shop_name])
-    writer.writerow(['Sales Report'])
-    if start:
-        writer.writerow([f'From: {start.strftime("%Y-%m-%d")}'])
-    if end:
-        writer.writerow([f'To: {end.strftime("%Y-%m-%d")}'])
-    writer.writerow([])
-    
-    # Summary
-    writer.writerow(['Summary'])
-    writer.writerow(['Total Revenue', f'{shop_config.currency_symbol}{report["total_revenue"]:.2f}'])
-    writer.writerow(['Total Transactions', report['total_transactions']])
-    writer.writerow([])
-    
-    # Sales by item
-    writer.writerow(['Sales by Item'])
-    writer.writerow(['Item', 'Quantity', 'Revenue'])
-    for item_name, item_data in report['sales_by_item'].items():
-        writer.writerow([
-            item_name,
-            item_data['count'],
-            f'{shop_config.currency_symbol}{item_data["revenue"]:.2f}'
-        ])
-    
-    csv_data = output.getvalue()
-    output.close()
-    
-    return Response(
-        csv_data,
-        mimetype='text/csv',
-        headers={'Content-Disposition': 'attachment; filename=sales_report.csv'}
-    )
-
-
-def _generate_pdf_report(report: Dict, shop_config: ShopConfig, start: datetime, end: datetime) -> Response:
-    """Generate PDF export."""
-    buffer = io.BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=letter)
-    elements = []
-    styles = getSampleStyleSheet()
-    
-    # Title
-    title_style = ParagraphStyle(
-        'CustomTitle',
-        parent=styles['Heading1'],
-        fontSize=24,
-        textColor=colors.HexColor(shop_config.primary_color),
-        spaceAfter=30
-    )
-    elements.append(Paragraph(shop_config.shop_name, title_style))
-    elements.append(Paragraph('Sales Report', styles['Heading2']))
-    elements.append(Spacer(1, 0.2*inch))
-    
-    # Date range
-    if start or end:
-        date_text = 'Period: '
-        if start:
-            date_text += start.strftime('%Y-%m-%d')
-        if start and end:
-            date_text += ' to '
-        if end:
-            date_text += end.strftime('%Y-%m-%d')
-        elements.append(Paragraph(date_text, styles['Normal']))
-        elements.append(Spacer(1, 0.3*inch))
-    
-    # Summary table
-    summary_data = [
-        ['Total Revenue', f'{shop_config.currency_symbol}{report["total_revenue"]:.2f}'],
-        ['Total Transactions', str(report['total_transactions'])]
-    ]
-    summary_table = Table(summary_data, colWidths=[3*inch, 2*inch])
-    summary_table.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (0, -1), colors.grey),
-        ('TEXTCOLOR', (0, 0), (0, -1), colors.whitesmoke),
-        ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-        ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
-        ('FONTSIZE', (0, 0), (-1, -1), 12),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 12),
-        ('BACKGROUND', (1, 0), (1, -1), colors.beige),
-        ('GRID', (0, 0), (-1, -1), 1, colors.black)
-    ]))
-    elements.append(summary_table)
-    elements.append(Spacer(1, 0.4*inch))
-    
-    # Sales by item table
-    elements.append(Paragraph('Sales by Item', styles['Heading3']))
-    items_data = [['Item', 'Quantity', 'Revenue']]
-    for item_name, item_data in report['sales_by_item'].items():
-        items_data.append([
-            item_name,
-            str(item_data['count']),
-            f'{shop_config.currency_symbol}{item_data["revenue"]:.2f}'
-        ])
-    
-    items_table = Table(items_data, colWidths=[3*inch, 1.5*inch, 1.5*inch])
-    items_table.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(shop_config.primary_color)),
-        ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-        ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        ('FONTSIZE', (0, 0), (-1, 0), 12),
-        ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-        ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
-        ('GRID', (0, 0), (-1, -1), 1, colors.black),
-        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey])
-    ]))
-    elements.append(items_table)
-    
-    doc.build(elements)
-    buffer.seek(0)
-    
-    return Response(
-        buffer.getvalue(),
-        mimetype='application/pdf',
-        headers={'Content-Disposition': 'attachment; filename=sales_report.pdf'}
-    )
-
-
-# Authentication routes
 @api_bp.route('/auth/login', methods=['POST'])
-@csrf_protected
 def login():
-    """Authenticate user and create session."""
-    try:
-        data = request.get_json()
-        if not data:
-            return jsonify({'success': False, 'error': 'No data provided'}), 400
-        
-        username = data.get('username', '').strip()
-        password = data.get('password', '')
-        
-        if not username or not password:
-            return jsonify({'success': False, 'error': 'Username and password required'}), 400
-        
-        user = User.query.filter_by(username=username).first()
-        if not user or not user.check_password(password):
-            return jsonify({'success': False, 'error': 'Invalid credentials'}), 401
-        
-        if not user.is_active:
-            return jsonify({'success': False, 'error': 'Account is disabled'}), 403
-        
-        # Update last login
-        user.last_login = datetime.utcnow()
-        db.session.commit()
-        
-        # Clear existing session and create new one
-        session.clear()
-        session.permanent = True
-        session['user_id'] = user.id
-        session['username'] = user.username
-        session['role'] = user.role
-        
-        # Regenerate CSRF token on login for security
-        csrf_token = _get_or_create_csrf_token()
-        
-        return jsonify({
-            'success': True,
-            'data': user.to_dict(),
-            'csrf_token': csrf_token,
-            'message': 'Login successful'
-        }), 200
-        
-    except Exception as e:
-        db.session.rollback()
-        current_app.logger.error(f'Login error: {str(e)}', exc_info=True)
-        return jsonify({'success': False, 'error': 'Login failed. Please try again.'}), 500
+    data = body()
+    username, password = str(data.get('username', '')).strip(), str(data.get('password', ''))
+    key = (username.lower(), request.remote_addr)
+    if throttle.blocked(key):
+        return fail('Too many tries. Wait five minutes, then try again', 429)
+    user = User.query.filter_by(username=username).first()
+    if not user or not user.check_password(password):
+        throttle.failed(key)
+        return fail('Wrong username or password', 401)
+    if not user.is_active:
+        return fail('This account is switched off', 403)
+    throttle.reset(key)
+    if password == OLD_DEFAULT_PASSWORD:
+        user.must_change_password = True
+    token = _sign_in(user)
+    return ok(user.to_dict(), csrf_token=token)
 
 
 @api_bp.route('/auth/logout', methods=['POST'])
-@csrf_protected
 def logout():
-    """Log out current user."""
     session.clear()
-    return jsonify({'success': True, 'message': 'Logged out successfully'}), 200
+    return ok()
+
+
+@api_bp.route('/auth/password', methods=['POST'])
+def change_password():
+    user = _current_user()
+    if user is None:
+        return fail('Sign in to continue', 401)
+    data = body()
+    if not user.check_password(str(data.get('current_password', ''))):
+        return fail('Your current password is not right', 400)
+    user.set_password(as_password(data.get('new_password')))
+    user.must_change_password = False
+    db.session.commit()
+    return ok(message='Password changed')
 
 
 @api_bp.route('/auth/me', methods=['GET'])
 def get_current_user():
-    """Get current user info."""
-    user = _get_current_user()
-    if not user:
-        return jsonify({'success': False, 'error': 'Not authenticated'}), 401
-    return jsonify({'success': True, 'data': user.to_dict()}), 200
+    user = _current_user()
+    return ok(user.to_dict()) if user else fail('Not signed in', 401)
 
 
-@api_bp.route('/shop-config', methods=['GET'])
-def get_shop_config():
-    """Get shop configuration for branding."""
+# --- till ------------------------------------------------------------------
+
+@api_bp.route('/menu', methods=['GET'])
+@login_required
+def get_menu():
+    return ok(OrderService.menu_for_till())
+
+
+@api_bp.route('/order', methods=['POST'])
+@login_required
+def create_order():
+    data = body()
+    items = data.get('items')
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        raise BadInput('items must be a non-empty list')
+    if len(items) > 200:
+        raise BadInput('Too many lines on one order')
+    method = str(data.get('payment_method', 'cash')).lower()
+    if method not in PAYMENT_METHODS:
+        raise BadInput('payment_method must be cash or card')
+    order_type = str(data.get('order_type', 'dine-in'))
+    if order_type not in ORDER_TYPES:
+        raise BadInput('order_type must be dine-in or take-away')
+    paid, expected = data.get('amount_paid'), data.get('expected_total')
+
+    order, created = OrderService.place_order(
+        items=[{
+            'menu_item_id': as_int(i.get('menu_item_id'), 'menu_item_id', 1),
+            'quantity': as_int(i.get('quantity', 1), 'quantity', 1, 999),
+            'note': as_text(i.get('note'), 'Note', 80),
+            'options': [as_int(o, 'option', 1) for o in as_list(i.get('options'), 'options')],
+        } for i in items],
+        discount_percent=as_int(data.get('discount_percent', 0), 'Discount', 0, 100),
+        payment_method=method,
+        amount_paid=None if paid is None else quantize_amount(as_decimal(paid, 'amount_paid')),
+        expected_total=None if expected is None else quantize_amount(as_decimal(expected, 'expected_total')),
+        user=g.current_user,
+        order_type=order_type,
+        customer_name=as_text(data.get('customer_name'), 'Name', 80),
+        table_number=as_text(data.get('table_number'), 'Table', 20),
+        client_ref=as_text(data.get('client_ref'), 'client_ref', 64),
+    )
+    return ok(order.to_dict(), status=201 if created else 200)
+
+
+@api_bp.route('/orders', methods=['GET'])
+@login_required
+def list_orders():
+    """Orders for a period. Cashiers always get today's."""
+    start, end = report_period()
+    if not g.current_user.is_manager:
+        start = end = ReportService.shop_today()
+    return ok(ReportService.orders(start, end))
+
+
+@api_bp.route('/queue', methods=['GET'])
+@login_required
+def get_queue():
+    return ok(OrderService.queue())
+
+
+@api_bp.route('/orders/<int:order_id>/progress', methods=['POST'])
+@login_required
+def move_order(order_id):
+    step = body().get('step')
+    if step not in ('making', 'ready', 'collected'):
+        raise BadInput('step must be making, ready or collected')
+    return ok(OrderService.move_in_queue(order_id, step).to_dict())
+
+
+@api_bp.route('/options', methods=['GET'])
+@login_required
+def list_options():
+    return ok([group.to_dict() for group in OptionGroup.query.order_by(OptionGroup.position, OptionGroup.id)])
+
+
+@api_bp.route('/menu/<int:item_id>/photo', methods=['GET'])
+@login_required
+def get_photo(item_id):
+    item = db.get_or_404(MenuItem, item_id, description='Menu item not found')
+    match = PHOTO.fullmatch(item.photo or '')
+    if not match:
+        return fail('No photo', 404)
+    response = Response(base64.b64decode(match[2]), mimetype=match[1])
+    response.set_etag(str(item.updated_at))
+    response.headers['Cache-Control'] = 'private, max-age=60'
+    return response.make_conditional(request)
+
+
+@api_bp.route('/orders/<int:order_id>/refund', methods=['POST'])
+@login_required(manager=True)
+def refund_order(order_id):
+    reason = as_text(body().get('reason'), 'Reason', 200)
+    return ok(OrderService.refund(order_id, g.current_user, reason).to_dict(), 'Order refunded')
+
+
+@api_bp.route('/orders/<int:order_id>/escpos', methods=['GET'])
+@login_required
+def print_receipt(order_id):
+    """Raw bytes for an ESC/POS thermal printer."""
+    order = db.get_or_404(Order, order_id, description='Order not found')
+    return Response(generate_receipt(order, ShopConfig.get_config()), mimetype='application/octet-stream',
+                    headers={'Content-Disposition': f'attachment; filename=receipt_{order_id}.prn'})
+
+
+# --- stock -----------------------------------------------------------------
+
+@api_bp.route('/inventory', methods=['GET'])
+@login_required
+def get_inventory():
+    return ok(Inventory.get_current().to_dict())
+
+
+@api_bp.route('/inventory', methods=['PUT'])
+@login_required(manager=True)
+def update_inventory():
+    """Set counted amounts and low-stock warning levels."""
+    data, inventory = body(), Inventory.get_current()
+    for field in (*INGREDIENTS, *(f'low_{name}' for name in INGREDIENTS)):
+        if field in data:
+            setattr(inventory, field, as_int(data[field], field.replace('_', ' ').capitalize()))
+    db.session.commit()
+    return ok(inventory.to_dict(), 'Stock updated')
+
+
+@api_bp.route('/inventory/add', methods=['POST'])
+@login_required(manager=True)
+def add_to_inventory():
+    data, inventory = body(), Inventory.get_current()
+    for name in INGREDIENTS:
+        # Added in SQL so a sale made at the same moment is not lost
+        setattr(inventory, name, getattr(Inventory, name) + as_int(data.get(name, 0), name.capitalize()))
+    db.session.commit()
+    return ok(inventory.to_dict(), 'Delivery added')
+
+
+# --- menu ------------------------------------------------------------------
+
+def _apply_menu_item(item: MenuItem, data: Dict) -> None:
+    if 'name' in data:
+        item.name = as_text(data['name'], 'Name', 100, required=True).lower()
+    if 'category' in data:
+        item.category = as_text(data['category'], 'Category', 50, required=True).lower()
+    for name in INGREDIENTS:
+        if name in data:
+            setattr(item, name, as_int(data[name], name.capitalize()))
+    if 'cost' in data:
+        item.cost = quantize_amount(as_decimal(data['cost'], 'Price'))
+    if 'stock' in data:
+        item.stock = None if data['stock'] in (None, '') else as_int(data['stock'], 'Pieces in stock')
+    if 'image' in data:
+        item.image = as_text(data['image'], 'Picture', 40)
+        if item.image and not re.fullmatch(r'[a-z]+', item.image):
+            raise BadInput('Unknown picture')
+    if 'photo' in data:
+        item.photo = _as_photo(data['photo'])
+    if 'is_available' in data:
+        item.is_available = bool(data['is_available'])
+
+
+def _as_photo(value: Any) -> Optional[str]:
+    if not value:
+        return None
+    match = PHOTO.fullmatch(value) if isinstance(value, str) and len(value) <= MAX_PHOTO else None
     try:
-        config = ShopConfig.get_config()
-        return jsonify({'success': True, 'data': config.to_dict()}), 200
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        base64.b64decode(match[2], validate=True) if match else None
+    except binascii.Error:
+        match = None
+    if not match:
+        raise BadInput('That photo cannot be used. Try a smaller JPEG or PNG')
+    return value
 
 
-@api_bp.route('/shop-config', methods=['PUT'])
-@csrf_protected
-@manager_required
-def update_shop_config():
-    """Update shop configuration (manager only)."""
+def _save_menu_item(item: MenuItem):
     try:
-        config = ShopConfig.get_config()
-        data = request.get_json()
-        if not data:
-            return jsonify({'success': False, 'error': 'No data provided'}), 400
-        
-        if 'shop_name' in data:
-            config.shop_name = str(data['shop_name']).strip()
-        if 'logo_url' in data:
-            config.logo_url = data['logo_url'] if data['logo_url'] else None
-        if 'primary_color' in data:
-            config.primary_color = str(data['primary_color']).strip()
-        if 'address' in data:
-            config.address = data['address'] if data['address'] else None
-        if 'phone' in data:
-            config.phone = data['phone'] if data['phone'] else None
-        if 'email' in data:
-            config.email = data['email'] if data['email'] else None
-        if 'tax_rate' in data:
-            valid, parsed = _parse_decimal_field(data['tax_rate'], 'tax_rate')
-            if not valid:
-                return jsonify({'success': False, 'error': 'tax_rate must be a non-negative number'}), 400
-            config.tax_rate = parsed
-        if 'currency_symbol' in data:
-            config.currency_symbol = str(data['currency_symbol']).strip()
-        
-        config.updated_at = datetime.utcnow()
         db.session.commit()
-        
-        return jsonify({
-            'success': True,
-            'data': config.to_dict(),
-            'message': 'Shop configuration updated'
-        }), 200
-        
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)}), 500
+    except IntegrityError:
+        raise BadInput('There is already an item with that name')
 
 
-# Admin API routes
 @api_bp.route('/admin/menu', methods=['GET'])
-@admin_protected
-def admin_get_all_menu_items():
-    """Get all menu items (including unavailable)."""
-    try:
-        items = MenuItem.query.all()
-        return jsonify({
-            'success': True,
-            'data': [item.to_dict() for item in items]
-        }), 200
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+@login_required(manager=True)
+def admin_menu():
+    with_photo = {row.id for row in db.session.query(MenuItem.id).filter(MenuItem.photo.isnot(None))}
+    return ok([{**item.to_dict(), 'has_photo': item.id in with_photo}
+               for item in MenuItem.query.order_by(MenuItem.category, MenuItem.id)])
 
 
 @api_bp.route('/admin/menu', methods=['POST'])
-@csrf_protected
-@admin_protected
+@login_required(manager=True)
 def admin_create_menu_item():
-    """Create a new menu item."""
-    try:
-        data = request.get_json()
-        
-        if not data:
-            return jsonify({'success': False, 'error': 'No data provided'}), 400
-        
-        required_fields = ['name', 'water', 'milk', 'coffee', 'cost']
-        if not all(field in data for field in required_fields):
-            return jsonify({
-                'success': False,
-                'error': f'Missing required fields: {required_fields}'
-            }), 400
-        
-        name = str(data['name']).strip().lower()
-        if not name:
-            return jsonify({'success': False, 'error': 'name is required'}), 400
-        
-        for numeric_field in ['water', 'milk', 'coffee']:
-            valid, parsed = _validate_positive_int(data.get(numeric_field), numeric_field)
-            if not valid:
-                return jsonify({'success': False, 'error': parsed}), 400
-            data[numeric_field] = parsed
-        
-        valid_cost, parsed_cost = _parse_decimal_field(data.get('cost'), 'cost')
-        if not valid_cost:
-            return jsonify({'success': False, 'error': 'cost must be a non-negative number'}), 400
-        
-        # Check if name already exists
-        if MenuItem.query.filter_by(name=name).first():
-            return jsonify({
-                'success': False,
-                'error': 'Menu item with this name already exists'
-            }), 400
-        
-        item = MenuItem(
-            name=name,
-            category=str(data.get('category', 'coffee')).lower(),
-            water=data['water'],
-            milk=data['milk'],
-            coffee=data['coffee'],
-            cost=parsed_cost,
-            is_available=bool(data.get('is_available', True))
-        )
-        
-        db.session.add(item)
-        db.session.commit()
-        
-        return jsonify({
-            'success': True,
-            'data': item.to_dict(),
-            'message': 'Menu item created successfully'
-        }), 201
-        
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+    data = body()
+    item = MenuItem()
+    _apply_menu_item(item, {**dict.fromkeys(INGREDIENTS, 0), 'category': 'coffee', 'name': '', 'cost': None, **data})
+    db.session.add(item)
+    _save_menu_item(item)
+    return ok(item.to_dict(), 'Item added', 201)
 
 
 @api_bp.route('/admin/menu/<int:item_id>', methods=['PUT'])
-@csrf_protected
-@admin_protected
+@login_required(manager=True)
 def admin_update_menu_item(item_id):
-    """Update a menu item."""
-    try:
-        item = MenuItem.query.get_or_404(item_id)
-        data = request.get_json()
-        
-        if not data:
-            return jsonify({'success': False, 'error': 'No data provided'}), 400
-        
-        if 'name' in data:
-            new_name = str(data['name']).strip().lower()
-            if not new_name:
-                return jsonify({'success': False, 'error': 'name cannot be empty'}), 400
-            item.name = new_name
-        if 'category' in data:
-            item.category = data['category'].lower()
-        if 'water' in data:
-            valid, parsed = _validate_positive_int(data['water'], 'water')
-            if not valid:
-                return jsonify({'success': False, 'error': parsed}), 400
-            item.water = parsed
-        if 'milk' in data:
-            valid, parsed = _validate_positive_int(data['milk'], 'milk')
-            if not valid:
-                return jsonify({'success': False, 'error': parsed}), 400
-            item.milk = parsed
-        if 'coffee' in data:
-            valid, parsed = _validate_positive_int(data['coffee'], 'coffee')
-            if not valid:
-                return jsonify({'success': False, 'error': parsed}), 400
-            item.coffee = parsed
-        if 'cost' in data:
-            valid_cost, parsed_cost = _parse_decimal_field(data['cost'], 'cost')
-            if not valid_cost:
-                return jsonify({'success': False, 'error': 'cost must be a non-negative number'}), 400
-            item.cost = parsed_cost
-        if 'is_available' in data:
-            item.is_available = data['is_available']
-        
-        item.updated_at = datetime.utcnow()
-        db.session.commit()
-        
-        return jsonify({
-            'success': True,
-            'data': item.to_dict(),
-            'message': 'Menu item updated successfully'
-        }), 200
-        
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+    item = db.get_or_404(MenuItem, item_id, description='Menu item not found')
+    _apply_menu_item(item, body())
+    _save_menu_item(item)
+    return ok(item.to_dict(), 'Item saved')
 
 
 @api_bp.route('/admin/menu/<int:item_id>', methods=['DELETE'])
-@csrf_protected
-@admin_protected
+@login_required(manager=True)
 def admin_delete_menu_item(item_id):
-    """Delete a menu item."""
+    """Remove from the menu. Past orders keep their own copy of name and price."""
+    db.session.delete(db.get_or_404(MenuItem, item_id, description='Menu item not found'))
+    db.session.commit()
+    return ok(message='Item deleted')
+
+
+@api_bp.route('/admin/options', methods=['PUT'])
+@login_required(manager=True)
+def save_options():
+    """Replace all choices at once. Past orders keep their own copy."""
+    groups = []
+    for position, data in enumerate(as_list(body().get('groups'), 'groups')):
+        if not isinstance(data, dict):
+            raise BadInput('groups must be a list of objects')
+        sections = [as_text(s, 'Section', 50, required=True).lower() for s in as_list(data.get('sections'), 'sections')]
+        if not sections or any(',' in section for section in sections):
+            raise BadInput('Choose at least one menu section for each choice')
+        group = OptionGroup(name=as_text(data.get('name'), 'Name', 40, required=True), position=position,
+                            multiple=bool(data.get('multiple')), sections=','.join(sections),
+                            only_with_milk=bool(data.get('only_with_milk')))
+        for place, option in enumerate(as_list(data.get('options'), 'options')):
+            if not isinstance(option, dict):
+                raise BadInput('options must be a list of objects')
+            group.options.append(Option(name=as_text(option.get('name'), 'Name', 40, required=True), position=place,
+                                        price=quantize_amount(as_decimal(option.get('price') or 0, 'Price'))))
+        if not group.options:
+            raise BadInput(f'Add at least one answer to {group.name}')
+        groups.append(group)
+    for old in OptionGroup.query.all():
+        db.session.delete(old)
+    db.session.flush()
+    db.session.add_all(groups)
+    db.session.commit()
+    return ok([group.to_dict() for group in groups], 'Choices saved')
+
+
+# --- staff -----------------------------------------------------------------
+
+@api_bp.route('/admin/users', methods=['GET'])
+@login_required(manager=True)
+def list_users():
+    return ok([user.to_dict() for user in User.query.order_by(User.username)])
+
+
+@api_bp.route('/admin/users', methods=['POST'])
+@login_required(manager=True)
+def create_user():
+    data = body()
+    role = str(data.get('role', 'cashier'))
+    if role not in ROLES:
+        raise BadInput('Role must be cashier or manager')
+    user = User(username=as_text(data.get('username'), 'Username', 80, required=True), role=role,
+                must_change_password=True)
+    user.set_password(as_password(data.get('password')))
+    db.session.add(user)
     try:
-        item = MenuItem.query.get_or_404(item_id)
-        db.session.delete(item)
         db.session.commit()
-        
-        return jsonify({
-            'success': True,
-            'message': 'Menu item deleted successfully'
-        }), 200
-        
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+    except IntegrityError:
+        raise BadInput('That username is taken')
+    return ok(user.to_dict(), 'Account added', 201)
 
 
-# Web Blueprint
-web_bp = Blueprint('web', __name__)
+@api_bp.route('/admin/users/<int:user_id>', methods=['PUT'])
+@login_required(manager=True)
+def update_user(user_id):
+    user = db.get_or_404(User, user_id, description='Account not found')
+    data = body()
+    if g.current_user and user.id == g.current_user.id:
+        raise BadInput('Ask another manager to change your account')
+    if 'role' in data:
+        if data['role'] not in ROLES:
+            raise BadInput('Role must be cashier or manager')
+        user.role = data['role']
+    if 'is_active' in data:
+        user.is_active = bool(data['is_active'])
+    if data.get('password'):
+        user.set_password(as_password(data['password']))
+        user.must_change_password = True
+    db.session.commit()
+    return ok(user.to_dict(), 'Account saved')
+
+
+# --- settings --------------------------------------------------------------
+
+def _apply_shop_config(config: ShopConfig, data: Dict) -> None:
+    if 'shop_name' in data:
+        config.shop_name = as_text(data['shop_name'], 'Shop name', 200, required=True)
+    for field, label, limit in (('address', 'Address', 500), ('phone', 'Phone', 50), ('email', 'Email', 100),
+                                ('business_id', 'Business ID', 50), ('receipt_footer', 'Receipt message', 200)):
+        if field in data:
+            setattr(config, field, as_text(data[field], label, limit))
+    if 'logo_url' in data:
+        config.logo_url = as_text(data['logo_url'], 'Logo link', 500)
+        if config.logo_url and not config.logo_url.startswith('https://'):
+            raise BadInput('The logo link must start with https://')
+    if 'primary_color' in data:
+        if not re.fullmatch(r'#[0-9a-fA-F]{6}', str(data['primary_color'])):
+            raise BadInput('Colour must look like #1D3F9C')
+        config.primary_color = data['primary_color']
+    if 'tax_rate' in data:
+        rate = as_decimal(data['tax_rate'], 'Tax rate')
+        if rate >= 1:
+            raise BadInput('Tax rate must be below 100%')
+        config.tax_rate = rate.quantize(Decimal('0.0001'))
+    if 'tax_label' in data:
+        config.tax_label = as_text(data['tax_label'], 'Tax name', 20, required=True)
+    if 'currency_symbol' in data:
+        config.currency_symbol = as_text(data['currency_symbol'], 'Currency symbol', 5, required=True)
+    if 'timezone' in data:
+        try:
+            ZoneInfo(str(data['timezone']))
+        except (KeyError, ValueError, OSError):
+            raise BadInput('Unknown time zone')
+        config.timezone = data['timezone']
+    if 'cashier_discount_limit' in data:
+        config.cashier_discount_limit = as_int(data['cashier_discount_limit'], 'Discount limit', 0, 100)
+    for flag in ('prices_include_tax', 'block_when_out'):
+        if flag in data:
+            setattr(config, flag, bool(data[flag]))
+
+
+@api_bp.route('/shop-config', methods=['GET'])
+@login_required
+def get_shop_config():
+    return ok(ShopConfig.get_config().to_dict())
+
+
+@api_bp.route('/shop-config', methods=['PUT'])
+@login_required(manager=True)
+def update_shop_config():
+    config = ShopConfig.get_config()
+    _apply_shop_config(config, body())
+    db.session.commit()
+    return ok(config.to_dict(), 'Settings saved')
+
+
+# --- reports ---------------------------------------------------------------
+
+@api_bp.route('/reports/summary', methods=['GET'])
+@login_required(manager=True)
+def get_summary():
+    return ok(ReportService.summary(*report_period()))
+
+
+@api_bp.route('/reports/export', methods=['GET'])
+@login_required(manager=True)
+def export_report():
+    build = {'csv': _csv_report, 'pdf': _pdf_report}.get(request.args.get('format', 'csv').lower())
+    if build is None:
+        raise BadInput('Format must be csv or pdf')
+    return build(ReportService.summary(*report_period()), ShopConfig.get_config())
+
+
+def _report_rows(report: Dict, shop: ShopConfig) -> List:
+    rows = [
+        ('Orders', str(report['orders'])),
+        ('Sales', f'{report["gross"]:.2f}'),
+        ('Discounts, already taken off sales', f'{report["discounts"]:.2f}'),
+        (f'Refunds ({report["refund_count"]})', f'{-report["refunds"] or 0:.2f}'),
+        ('Takings', f'{report["takings"]:.2f}'),
+        (f'{shop.tax_label} included in takings', f'{report["tax"]:.2f}'),
+    ]
+    return rows + [(f'{method.capitalize()} takings', f'{amount:.2f}')
+                   for method, amount in sorted(report['by_method'].items())]
+
+
+def _revenue_heading(shop: ShopConfig) -> str:
+    return 'Revenue' if shop.prices_include_tax else f'Revenue before {shop.tax_label}'
+
+
+def _csv_cell(value: str) -> str:
+    """Stop spreadsheets from running a name such as `=cmd()` as a formula."""
+    return "'" + value if value[:1] in '=+-@' else value
+
+
+def _csv_report(report: Dict, shop: ShopConfig) -> Response:
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow([_csv_cell(shop.shop_name)])
+    writer.writerow(['From', report['start'], 'To', report['end']])
+    writer.writerow(['Currency', shop.currency_symbol])
+    writer.writerow([])
+    writer.writerows(_report_rows(report, shop))
+    writer.writerow([])
+    writer.writerow(['Item', 'Category', 'Quantity', _revenue_heading(shop)])
+    for item in report['by_item']:
+        writer.writerow([_csv_cell(item['name'].capitalize()), _csv_cell(item['category']), item['quantity'],
+                         f'{item["revenue"]:.2f}'])
+    # The BOM makes Excel read € and accents correctly
+    return _download('\ufeff' + out.getvalue(), 'text/csv', report, 'csv')
+
+
+def _pdf_report(report: Dict, shop: ShopConfig) -> Response:
+    brand, rule = colors.HexColor(shop.primary_color), colors.HexColor('#D5DDE8')
+    styles = getSampleStyleSheet()
+    title = ParagraphStyle('ShopTitle', parent=styles['Title'], alignment=0, textColor=brand, spaceAfter=2 * mm)
+
+    def table(rows, widths, header=False):
+        style = [('ALIGN', (1, 0), (-1, -1), 'RIGHT'), ('LINEBELOW', (0, 0), (-1, -1), 0.5, rule),
+                 ('FONTSIZE', (0, 0), (-1, -1), 10), ('BOTTOMPADDING', (0, 0), (-1, -1), 5)]
+        if header:
+            style += [('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'), ('TEXTCOLOR', (0, 0), (-1, 0), brand)]
+        return Table(rows, colWidths=widths, style=TableStyle(style), hAlign='LEFT', repeatRows=int(header))
+
+    def plain(value: str) -> str:
+        return value.replace('&', '&amp;').replace('<', '&lt;')
+
+    period = report['start'] if report['start'] == report['end'] else f'{report["start"]} to {report["end"]}'
+    buffer = io.BytesIO()
+    SimpleDocTemplate(buffer, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, title='Sales report').build([
+        Paragraph(plain(shop.shop_name), title),
+        Paragraph(f'Sales report, {period}. Amounts in {plain(shop.currency_symbol)}', styles['Normal']),
+        Spacer(1, 6 * mm),
+        table(_report_rows(report, shop), [90 * mm, 40 * mm]),
+        Spacer(1, 8 * mm),
+        table([['Item', 'Quantity', _revenue_heading(shop)]] + [
+            [item['name'].capitalize(), str(item['quantity']), f'{item["revenue"]:.2f}'] for item in report['by_item']
+        ], [80 * mm, 30 * mm, 60 * mm], header=True),
+    ])
+    return _download(buffer.getvalue(), 'application/pdf', report, 'pdf')
+
+
+def _download(content, mimetype: str, report: Dict, extension: str) -> Response:
+    name = f'sales_{report["start"]}_{report["end"]}.{extension}'
+    return Response(content, mimetype=mimetype, headers={'Content-Disposition': f'attachment; filename={name}'})
+
+
+# --- pages -----------------------------------------------------------------
+
+@web_bp.app_context_processor
+def _page_context():
+    return {'shop': ShopConfig.get_config}
+
+
+def page(manager: bool = False):
+    """Send visitors to setup, sign-in or the password page when needed."""
+    def decorate(func):
+        @functools.wraps(func)
+        def wrapper():
+            user = _current_user()
+            if user is None:
+                return redirect(url_for('web.login_page'))
+            if user.must_change_password:
+                return redirect(url_for('web.password_page'))
+            if manager and not user.is_manager:
+                return redirect(url_for('web.index'))
+            return func(user)
+        return wrapper
+    return decorate
+
 
 @web_bp.route('/')
-def index():
-    """Customer-facing ordering interface."""
-    total_orders = Transaction.query.filter_by(status='completed').count()
-    return render_template('index.html', total_orders=total_orders)
+@page()
+def index(user):
+    return render_template('index.html', user=user)
+
+
+@web_bp.route('/barista')
+@page()
+def barista(user):
+    return render_template('barista.html', user=user)
+
+
+@web_bp.route('/board')
+@page()
+def board(user):
+    return render_template('board.html', user=user)
+
+
+@web_bp.route('/admin')
+@page(manager=True)
+def admin(user):
+    return render_template('admin.html', user=user)
+
+
+@web_bp.route('/setup')
+def setup_page():
+    if User.query.count():
+        return redirect(url_for('web.login_page'))
+    return render_template('login.html', mode='setup', needs_code=bool(current_app.config.get('SETUP_CODE')))
+
 
 @web_bp.route('/login')
 def login_page():
-    """Login page."""
-    # Redirect if already logged in
-    if _get_current_user():
-        return redirect(url_for('web.admin'))
-    return render_template('login.html')
+    if not User.query.count():
+        return redirect(url_for('web.setup_page'))
+    if _current_user():
+        return redirect(url_for('web.index'))
+    return render_template('login.html', mode='login')
 
-@web_bp.route('/admin')
-def admin():
-    """Admin dashboard (requires authentication)."""
-    user = _get_current_user()
-    if not user:
+
+@web_bp.route('/password')
+def password_page():
+    user = _current_user()
+    if user is None:
         return redirect(url_for('web.login_page'))
-    return render_template('admin.html')
+    return render_template('login.html', mode='password', user=user)
 
-@web_bp.route('/logout')
-def logout_page():
-    """Logout and redirect to login."""
-    session.clear()
-    return redirect(url_for('web.login_page'))
 
+@web_bp.route('/healthz')
+def healthz():
+    db.session.execute(text('SELECT 1'))
+    return 'ok'

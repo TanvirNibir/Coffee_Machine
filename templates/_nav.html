@@ -1,0 +1,6 @@
+{# Links between the staff screens. `here` names the current one. #}
+<nav class="places" aria-label="Screens">
+    <a href="/" {% if here == 'till' %}aria-current="page"{% endif %}>Till</a>
+    <a href="/barista" {% if here == 'barista' %}aria-current="page"{% endif %}>Barista <span class="count" id="queue-count" hidden></span></a>
+    {% if user.is_manager %}<a href="/admin" {% if here == 'office' %}aria-current="page"{% endif %}>Back office</a>{% endif %}
+</nav>

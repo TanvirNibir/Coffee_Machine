@@ -1,212 +1,115 @@
 {% extends "base.html" %}
-
-{% block title %}POS System - Coffee Machine{% endblock %}
-
+{% block title %}Till, {{ cfg.shop_name }}{% endblock %}
+{% block body_class %}till-page{% endblock %}
 {% block content %}
-<div class="pos-container">
-    <!-- Top Bar -->
-    <div class="pos-top-bar">
-        <div class="pos-top-left">
-            <h1 class="pos-logo">☕ COFFEE MACHINE</h1>
-        </div>
-        <div class="pos-top-center">
-            <span id="current-date" class="pos-date"></span>
-        </div>
-        <div class="pos-top-right">
-            <span class="pos-total-orders">Total: <span id="total-orders">{{ total_orders }}</span> Orders</span>
-            <button class="pos-icon-btn" onclick="window.location.href='/admin'" title="Admin Dashboard">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M3 12h18M3 6h18M3 18h18"/>
-                </svg>
-            </button>
-        </div>
-    </div>
+<header class="bar">
+    <h1 data-shop-name>{{ cfg.shop_name }}</h1>
+    {% with here = 'till' %}{% include '_nav.html' %}{% endwith %}
+    <span class="offline-note" role="status">No connection</span>
+    <time id="clock" class="clock"></time>
+    <input type="search" id="search" class="search" placeholder="Find an item" aria-label="Find an item" autocomplete="off">
+    <button type="button" class="bar-btn" id="orders-btn">Orders</button>
+    <button type="button" class="avatar" id="staff-btn" aria-haspopup="dialog" aria-label="{{ user.username }}">{{ user.username[:1]|upper }}</button>
+</header>
 
-    <!-- Main POS Layout -->
-    <div class="pos-main-layout">
-        <!-- Left Section: Menu -->
-        <div class="pos-menu-section">
-            <!-- Search Bar -->
-            <div class="pos-search-container">
-                <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="11" cy="11" r="8"></circle>
-                    <path d="m21 21-4.35-4.35"></path>
-                </svg>
-                <input type="text" id="menu-search" class="pos-search-input" placeholder="Search menu items...">
-            </div>
+<div class="till">
+    <nav class="sections" id="tabs" aria-label="Menu sections"></nav>
+    <main class="tiles" id="tiles"><p class="empty">Loading the menu…</p></main>
 
-            <!-- Category Tabs -->
-            <div class="pos-categories">
-                <button class="category-tab active" data-category="all">All Items</button>
-                <button class="category-tab" data-category="coffee">Coffee</button>
-                <button class="category-tab" data-category="tea">Tea</button>
-                <button class="category-tab" data-category="snack">Snacks</button>
-            </div>
-
-            <!-- Menu Items Grid -->
-            <div class="pos-menu-grid" id="menu-grid">
-                <div class="loading">Loading menu...</div>
-            </div>
-        </div>
-
-        <!-- Right Section: Order Cart -->
-        <div class="pos-order-section">
-            <div class="pos-order-header">
-                <h3>Purchase Receipt</h3>
-                <span class="pos-receipt-number">#<span id="receipt-number">00001</span></span>
-            </div>
-
-            <!-- Order Type Toggle -->
-            <div class="pos-order-type">
-                <button class="order-type-btn active" data-type="dine-in">Dine In</button>
-                <button class="order-type-btn" data-type="take-away">Take Away</button>
-            </div>
-
-            <!-- Customer Info -->
-            <div class="pos-customer-info">
-                <div class="pos-input-group">
-                    <label>Customer Name</label>
-                    <input type="text" id="customer-name" class="pos-input" placeholder="Enter name">
+    <aside class="side" aria-label="Current order">
+        <div class="held" id="held" aria-label="Held orders" hidden></div>
+        <div class="ticket" id="ticket">
+            <div class="ticket-top">
+                <button type="button" class="btn back" id="back-btn">Back to menu</button>
+                <div class="segmented" id="order-type" role="radiogroup" aria-label="Order type">
+                    <button type="button" role="radio" data-type="dine-in" aria-checked="true">Dine in</button>
+                    <button type="button" role="radio" data-type="take-away" aria-checked="false">Take away</button>
                 </div>
-                <div class="pos-input-group">
-                    <label>Table</label>
-                    <input type="text" id="table-number" class="pos-input" placeholder="Table #">
+                <div class="who">
+                    <input id="customer-name" maxlength="80" placeholder="Name" aria-label="Customer name" autocomplete="off">
+                    <input id="table-number" maxlength="20" placeholder="Table" aria-label="Table" autocomplete="off">
                 </div>
             </div>
-
-            <!-- Order List -->
-            <div class="pos-order-list-container">
-                <div class="pos-order-list" id="order-list">
-                    <div class="empty-cart">
-                        <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                            <circle cx="9" cy="21" r="1"></circle>
-                            <circle cx="20" cy="21" r="1"></circle>
-                            <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
-                        </svg>
-                        <p>Your cart is empty</p>
-                        <span>Add items from the menu</span>
-                    </div>
-                </div>
+            <div class="lines" id="lines"></div>
+            <div class="sum" id="sum"></div>
+            <div class="tools">
+                <button type="button" id="hold-btn">Hold</button>
+                <button type="button" id="discount-btn">Discount</button>
+                <button type="button" id="clear-btn">Clear</button>
             </div>
-
-            <!-- Payment Details -->
-            <div class="pos-payment-section">
-                <div class="pos-payment-summary">
-                    <div class="payment-row">
-                        <span>Subtotal</span>
-                        <span id="subtotal">$0.00</span>
-                    </div>
-                    <div class="payment-row">
-                        <span>Tax</span>
-                        <span id="tax">$0.00</span>
-                    </div>
-                    <div class="payment-row total-row">
-                        <span>Total</span>
-                        <span id="order-total">$0.00</span>
-                    </div>
-                </div>
-                
-                <button id="checkout-btn" class="pos-checkout-btn" disabled>
-                    <span>Process Payment</span>
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M5 12h14M12 5l7 7-7 7"/>
-                    </svg>
-                </button>
-            </div>
+            <button type="button" class="charge" id="charge-btn"><span>Charge</span><span id="charge-amount"></span></button>
         </div>
-    </div>
+    </aside>
+    <button type="button" class="peek" id="peek"></button>
 </div>
 
-<!-- Payment Modal -->
-<div id="payment-modal" class="modal" style="display: none;">
-    <div class="modal-content pos-payment-modal">
-        <span class="close-modal">&times;</span>
-        <h3>Complete Payment</h3>
-        <div id="payment-order-summary" class="payment-order-summary"></div>
-        <div class="payment-form">
-            <h4>Payment Method</h4>
-            <div class="payment-method-tabs">
-                <button class="payment-method-btn active" data-method="coins">Coins</button>
-                <button class="payment-method-btn" data-method="cash">Cash</button>
-                <button class="payment-method-btn" data-method="card">Card</button>
+<dialog id="pay-dialog" class="dialog pay" aria-label="Payment">
+    <section id="pay-step" class="pay-step">
+        <div class="pay-side">
+            <p>To pay</p>
+            <strong id="pay-due"></strong>
+            <ul id="pay-items"></ul>
+            <button type="button" class="btn ghost" data-close>Back to order</button>
+        </div>
+        <div class="pay-main">
+            <div class="methods" id="pay-method" role="radiogroup" aria-label="Payment method">
+                <button type="button" role="radio" data-method="card">
+                    <svg viewBox="0 0 48 34" aria-hidden="true"><rect width="48" height="34" rx="5" fill="#3B5BDB"/><rect y="7" width="48" height="7" fill="#1B2A6B"/><rect x="6" y="21" width="16" height="5" rx="1.5" fill="#fff"/><circle cx="35" cy="23.500" r="5" fill="#FFD45E"/></svg>Card</button>
+                <button type="button" role="radio" data-method="cash">
+                    <svg viewBox="0 0 48 34" aria-hidden="true"><rect y="3" width="48" height="28" rx="4" fill="#2F9E62"/><rect x="4" y="7" width="40" height="20" rx="2" fill="#BDEBCF"/><circle cx="24" cy="17" r="7" fill="#2F9E62"/></svg>Cash</button>
             </div>
-            
-            <div id="coins-payment" class="payment-method-content active">
-                <div class="coin-inputs">
-                    <div class="coin-input-group">
-                        <label>Quarters ($0.25)</label>
-                        <input type="number" id="quarters" min="0" value="0" class="coin-input">
-                    </div>
-                    <div class="coin-input-group">
-                        <label>Dimes ($0.10)</label>
-                        <input type="number" id="dimes" min="0" value="0" class="coin-input">
-                    </div>
-                    <div class="coin-input-group">
-                        <label>Nickels ($0.05)</label>
-                        <input type="number" id="nickels" min="0" value="0" class="coin-input">
-                    </div>
-                    <div class="coin-input-group">
-                        <label>Pennies ($0.01)</label>
-                        <input type="number" id="pennies" min="0" value="0" class="coin-input">
-                    </div>
+            <div id="pay-cash" class="pay-cash">
+                <div>
+                    <p class="label">Cash received</p>
+                    <output id="cash-given" class="cash-given"></output>
+                    <div class="quick" id="quick"></div>
+                    <p class="change" id="pay-change"></p>
+                </div>
+                <div class="keypad" id="keypad">
+                    {% for key in ['7', '8', '9', '4', '5', '6', '1', '2', '3', '.', '0'] %}<button type="button" data-key="{{ key }}">{{ key }}</button>{% endfor %}
+                    <button type="button" data-key="Backspace" aria-label="Delete last digit">⌫</button>
                 </div>
             </div>
-            
-            <div id="cash-payment" class="payment-method-content">
-                <div class="cash-input-group">
-                    <label>Cash Amount</label>
-                    <input type="number" id="cash-amount" min="0" step="0.01" class="cash-input" placeholder="0.00">
-                </div>
+            <div id="pay-card" class="pay-card">
+                <svg viewBox="0 0 120 150" aria-hidden="true"><rect x="22" y="22" width="76" height="122" rx="12" fill="#2B2F3A"/><rect x="31" y="32" width="58" height="36" rx="5" fill="#BDEBCF"/><g fill="#5C6375"><rect x="31" y="78" width="16" height="11" rx="3"/><rect x="52" y="78" width="16" height="11" rx="3"/><rect x="73" y="78" width="16" height="11" rx="3"/><rect x="31" y="94" width="16" height="11" rx="3"/><rect x="52" y="94" width="16" height="11" rx="3"/><rect x="73" y="94" width="16" height="11" rx="3"/></g><rect x="31" y="112" width="16" height="12" rx="3" fill="#E5484D"/><rect x="52" y="112" width="16" height="12" rx="3" fill="#FFD45E"/><rect x="73" y="112" width="16" height="12" rx="3" fill="#2F9E62"/><g class="tap-card"><rect x="40" y="0" width="64" height="42" rx="6" fill="#3B5BDB"/><rect x="40" y="9" width="64" height="8" fill="#1B2A6B"/></g></svg>
+                <p>Key in <strong id="card-due"></strong> on the card terminal. Continue only when it says approved.</p>
             </div>
-            
-            <div id="card-payment" class="payment-method-content">
-                <div class="card-payment-info">
-                    <p>Card payment processed successfully</p>
-                    <p class="card-amount">Amount: <span id="card-amount">$0.00</span></p>
-                </div>
-            </div>
-            
-            <div class="payment-total">
-                <div class="payment-total-row">
-                    <span>Total Inserted</span>
-                    <span id="total-inserted">$0.00</span>
-                </div>
-                <div class="payment-total-row">
-                    <span>Required</span>
-                    <span id="required-amount">$0.00</span>
-                </div>
-                <div class="payment-total-row change-row">
-                    <span>Change</span>
-                    <span id="change-amount">$0.00</span>
-                </div>
-            </div>
-            
-            <div class="payment-actions">
-                <button id="submit-order" class="btn btn-primary">Complete Payment</button>
-                <button id="cancel-order" class="btn btn-secondary">Cancel</button>
+            <button type="button" class="charge" id="pay-confirm"></button>
+        </div>
+    </section>
+    <section id="done-step" class="done" hidden>
+        <div class="done-main">
+            <p id="done-label"></p>
+            <strong id="done-amount"></strong>
+            <p class="done-call">Call number <b id="done-call"></b></p>
+            <div class="done-actions">
+                <button type="button" class="charge" id="done-next">Next customer</button>
+                <button type="button" class="btn big" id="done-print">Print receipt</button>
             </div>
         </div>
-    </div>
-</div>
+        <div class="printer" aria-hidden="true"><div class="paper" id="done-paper"></div></div>
+    </section>
+</dialog>
 
-<!-- Receipt Modal -->
-<div id="receipt-modal" class="modal" style="display: none;">
-    <div class="modal-content receipt-modal-content">
-        <div class="receipt-container" id="receipt-content">
-            <!-- Receipt content will be inserted here -->
-        </div>
-        <div class="receipt-actions">
-            <button id="print-receipt-btn" class="btn btn-primary">Print Receipt</button>
-            <button id="close-receipt-btn" class="btn btn-secondary">Close</button>
-        </div>
-    </div>
-</div>
+<dialog id="orders-dialog" class="dialog wide">
+    <div class="dialog-head"><h2>Today's orders</h2><button type="button" class="btn" data-close>Close</button></div>
+    <div id="orders-list" class="order-list"></div>
+</dialog>
 
-<!-- Messages -->
-<div id="error-message" class="pos-message error-message" style="display: none;"></div>
-<div id="success-message" class="pos-message success-message" style="display: none;"></div>
+<dialog id="discount-dialog" class="dialog small">
+    <h2>Discount on this order</h2>
+    <div class="percents" id="percents"></div>
+    <div class="dialog-actions"><button type="button" class="btn" data-close>Close</button></div>
+</dialog>
+
+<dialog id="staff-dialog" class="dialog small">
+    <h2>{{ user.username }}</h2>
+    <div class="stack">
+        <a class="btn big" href="/board">Open the customer screen</a>
+        <a class="btn big" href="/password">Change password</a>
+        <button type="button" class="btn big" data-logout>Sign out</button>
+        <button type="button" class="btn big" data-close>Close</button>
+    </div>
+</dialog>
 {% endblock %}
-
-{% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/order.js') }}"></script>
-{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/till.js') }}"></script>{% endblock %}

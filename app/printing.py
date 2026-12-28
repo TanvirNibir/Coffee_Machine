@@ -1,194 +1,71 @@
-"""
-Thermal receipt printing module for ESC/POS compatible printers.
-Generates byte streams for direct printing to thermal printers.
-"""
-from typing import List, Dict
-from decimal import Decimal
-from datetime import datetime
+"""ESC/POS receipts for thermal printers."""
+import json
+import textwrap
+from datetime import timezone
+
+from app.models import Order, ShopConfig
+
+WIDTH = 32
+INIT = b'\x1b@'
+CODE_PAGE = b'\x1bt\x13'  # 858: Western European letters plus the euro sign
+CENTER, LEFT = b'\x1ba\x01', b'\x1ba\x00'
+BIG, NORMAL = b'\x1d!\x11', b'\x1d!\x00'
+BOLD_ON, BOLD_OFF = b'\x1bE\x01', b'\x1bE\x00'
+FEED_AND_CUT = b'\n\n\n\x1dVA\x00'
 
 
-class ESCPOSPrinter:
-    """ESC/POS command generator for thermal printers."""
-    
-    # ESC/POS commands
-    ESC = b'\x1B'
-    GS = b'\x1D'
-    LF = b'\n'
-    
-    @staticmethod
-    def init():
-        """Initialize printer."""
-        return b'\x1B@'  # ESC @ - Initialize printer
-    
-    @staticmethod
-    def cut():
-        """Cut paper."""
-        return b'\x1DVA\x00'  # GS V A 0 - Full cut
-    
-    @staticmethod
-    def feed(n=1):
-        """Feed paper n lines."""
-        return b'\x1Bd' + bytes([n])  # ESC d n
-    
-    @staticmethod
-    def set_font_size(width=1, height=1):
-        """Set font size (1x1 to 8x8)."""
-        size = (width - 1) | ((height - 1) << 4)
-        return b'\x1D!' + bytes([size])  # GS ! n
-    
-    @staticmethod
-    def set_align(align='left'):
-        """Set text alignment (left, center, right)."""
-        codes = {'left': 0, 'center': 1, 'right': 2}
-        return b'\x1Ba' + bytes([codes.get(align, 0)])  # ESC a n
-    
-    @staticmethod
-    def set_bold(enabled=True):
-        """Set bold text."""
-        return b'\x1BE' + bytes([1 if enabled else 0])  # ESC E n
-    
-    @staticmethod
-    def set_underline(enabled=False):
-        """Set underline."""
-        return b'\x1B-' + bytes([1 if enabled else 0])  # ESC - n
-    
-    @staticmethod
-    def text(text: str, encoding='utf-8'):
-        """Print text."""
-        return text.encode(encoding) + b'\n'
-    
-    @staticmethod
-    def separator(char='-', width=32):
-        """Print separator line."""
-        return (char * width).encode('utf-8') + b'\n'
-    
-    @staticmethod
-    def line(text: str, encoding='utf-8'):
-        """Print a line of text."""
-        return text.encode(encoding) + b'\n'
+def _text(value: str) -> bytes:
+    return value.encode('cp858', 'replace') + b'\n'
 
 
-def format_currency(amount: Decimal, symbol: str = '$') -> str:
-    """Format amount as currency."""
-    return f"{symbol}{amount:.2f}"
+def _row(left: str, right: str) -> bytes:
+    """Left and right aligned on one line; a long left side wraps above."""
+    lines = textwrap.wrap(left, WIDTH - len(right) - 1) or ['']
+    return b''.join(_text(line) for line in lines[:-1]) + _text(lines[-1].ljust(WIDTH - len(right)) + right)
 
 
-def generate_receipt(
-    shop_name: str,
-    address: str = None,
-    phone: str = None,
-    receipt_number: int = None,
-    date: datetime = None,
-    items: List[Dict] = None,
-    subtotal: Decimal = Decimal('0'),
-    tax: Decimal = Decimal('0'),
-    total: Decimal = Decimal('0'),
-    amount_paid: Decimal = Decimal('0'),
-    change: Decimal = Decimal('0'),
-    payment_method: str = 'cash',
-    currency_symbol: str = '$',
-    encoding: str = 'utf-8'
-) -> bytes:
-    """
-    Generate ESC/POS receipt byte stream.
-    
-    Args:
-        shop_name: Name of the shop
-        address: Shop address (optional)
-        phone: Shop phone (optional)
-        receipt_number: Receipt number
-        date: Transaction date
-        items: List of items with 'name', 'quantity', 'price'
-        subtotal: Subtotal amount
-        tax: Tax amount
-        total: Total amount
-        amount_paid: Amount paid
-        change: Change given
-        payment_method: Payment method
-        currency_symbol: Currency symbol
-        encoding: Text encoding (utf-8 recommended)
-    """
-    output = bytearray()
-    printer = ESCPOSPrinter()
-    
-    # Initialize printer
-    output.extend(printer.init())
-    
-    # Header
-    output.extend(printer.set_align('center'))
-    output.extend(printer.set_font_size(2, 2))
-    output.extend(printer.set_bold(True))
-    output.extend(printer.line(shop_name))
-    output.extend(printer.set_font_size(1, 1))
-    output.extend(printer.set_bold(False))
-    output.extend(printer.feed(1))
-    
-    if address:
-        output.extend(printer.line(address))
-    if phone:
-        output.extend(printer.line(f"Phone: {phone}"))
-    
-    output.extend(printer.feed(1))
-    output.extend(printer.separator('=', 32))
-    output.extend(printer.feed(1))
-    
-    # Receipt info
-    output.extend(printer.set_align('left'))
-    if receipt_number:
-        output.extend(printer.set_bold(True))
-        output.extend(printer.line(f"Receipt #: {receipt_number:05d}"))
-        output.extend(printer.set_bold(False))
-    if date:
-        output.extend(printer.line(f"Date: {date.strftime('%Y-%m-%d %H:%M:%S')}"))
-    
-    output.extend(printer.feed(1))
-    output.extend(printer.separator('-', 32))
-    output.extend(printer.feed(1))
-    
-    # Items
-    if items:
-        output.extend(printer.line("Item              Qty  Price"))
-        output.extend(printer.separator('-', 32))
-        for item in items:
-            name = item.get('name', '')[:16].ljust(16)
-            qty = str(item.get('quantity', 0)).rjust(3)
-            price = format_currency(Decimal(str(item.get('price', 0))), currency_symbol).rjust(7)
-            output.extend(printer.line(f"{name} {qty} {price}"))
-    
-    output.extend(printer.feed(1))
-    output.extend(printer.separator('-', 32))
-    output.extend(printer.feed(1))
-    
-    # Totals
-    output.extend(printer.set_align('right'))
-    output.extend(printer.line(f"Subtotal: {format_currency(subtotal, currency_symbol)}"))
-    output.extend(printer.line(f"Tax: {format_currency(tax, currency_symbol)}"))
-    output.extend(printer.set_bold(True))
-    output.extend(printer.line(f"Total: {format_currency(total, currency_symbol)}"))
-    output.extend(printer.set_bold(False))
-    
-    output.extend(printer.feed(1))
-    output.extend(printer.separator('-', 32))
-    output.extend(printer.feed(1))
-    
-    # Payment
-    output.extend(printer.set_align('left'))
-    output.extend(printer.line(f"Payment: {payment_method.upper()}"))
-    output.extend(printer.line(f"Paid: {format_currency(amount_paid, currency_symbol)}"))
-    if change > 0:
-        output.extend(printer.line(f"Change: {format_currency(change, currency_symbol)}"))
-    
-    output.extend(printer.feed(2))
-    output.extend(printer.separator('=', 32))
-    output.extend(printer.feed(1))
-    
-    # Footer
-    output.extend(printer.set_align('center'))
-    output.extend(printer.line("Thank you for your visit!"))
-    output.extend(printer.feed(2))
-    
-    # Cut paper
-    output.extend(printer.cut())
-    
-    return bytes(output)
+def generate_receipt(order: Order, shop: ShopConfig) -> bytes:
+    def money(amount) -> str:
+        return f'{shop.currency_symbol}{amount:.2f}'
 
+    rule = _text('-' * WIDTH)
+    sold_at = order.created_at.replace(tzinfo=timezone.utc).astimezone(shop.tz)
+
+    out = bytearray(INIT + CODE_PAGE + CENTER + BIG + BOLD_ON)
+    for line in textwrap.wrap(shop.shop_name, WIDTH // 2):
+        out += _text(line)
+    out += NORMAL + BOLD_OFF
+    for detail in (shop.address, shop.phone, shop.business_id):
+        for line in textwrap.wrap(detail or '', WIDTH):
+            out += _text(line)
+
+    out += LEFT + rule + _row(f'Order {order.call_number}  (#{order.id})', sold_at.strftime('%d.%m.%Y %H:%M'))
+    out += _row('Take away' if order.order_type == 'take-away' else 'Dine in',
+                f'Table {order.table_number}' if order.table_number else '')
+    if order.customer_name:
+        out += _row(order.customer_name, '')
+    out += rule
+    for line in order.lines:
+        out += _row(f'{line.quantity} x {line.name.capitalize()}', money(line.line_total))
+        for option in json.loads(line.options or '[]'):
+            out += _row(f'  {option["name"]}', '')
+        if line.note:
+            out += _row(f'  {line.note}', '')
+    out += rule
+
+    if order.discount:
+        out += _row(f'Discount {order.discount_percent}%', money(-order.discount))
+    percent = f'{(order.tax_rate * 100).normalize():f}%'
+    out += _row('Before tax', money(order.subtotal))
+    out += _row(f'{shop.tax_label} {percent}', money(order.tax))
+    out += BOLD_ON + _row('Total', money(order.total)) + BOLD_OFF
+    out += _row(order.payment_method.capitalize(), money(order.amount_paid))
+    if order.change_given:
+        out += _row('Change', money(order.change_given))
+    if order.status == 'refunded':
+        out += BOLD_ON + _row('REFUNDED', money(-order.total)) + BOLD_OFF
+
+    out += b'\n' + CENTER
+    for line in textwrap.wrap(shop.receipt_footer or '', WIDTH):
+        out += _text(line)
+    return bytes(out + FEED_AND_CUT)
