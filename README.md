@@ -44,7 +44,7 @@ Data lives in `coffee_machine.db`. Copy that file somewhere else every day. To u
 - Orders with nothing to brew or pour skip the barista screen.
 - Held orders stay on the till where they were held.
 - Choices such as oat milk or large change the price, not the amounts taken from stock.
-- Pictures are picked by the item's name. Choose another, or upload a photo, under Menu.
+- Items show a photo only if you add one under Menu.
 - Receipts print from the browser. `GET /api/orders/<id>/escpos` returns raw ESC/POS bytes for a thermal printer.
 
 ## Configuration
@@ -83,8 +83,7 @@ app/models.py     tables
 app/services.py   pricing, selling, barista queue, refunds, reports
 app/routes.py     API and pages
 app/database.py   migrations and starter menu
-static/js/        till.js, queue.js (barista and customer screens), admin.js, art.js (item pictures), app.js (shared)
-static/img/items/ product pictures, rendered for this project
+static/js/        till.js, queue.js (barista and customer screens), admin.js, app.js (shared)
 migrations/       run `flask db migrate` after changing models
 tests/            run `python -m pytest`
 ```

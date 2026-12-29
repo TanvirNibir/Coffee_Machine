@@ -96,6 +96,8 @@ function esc(value) {
     return String(value ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+const sectionName = (name) => (name === 'snack' ? 'Snacks' : title(name));
+const photoUrl = (item) => (item.photo || (item.has_photo ? `/api/menu/${item.id}/photo` : ''));
 const title = (text) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : '');
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -185,7 +187,6 @@ const OrderList = {
             <details class="order-row ${o.status}">
                 <summary>
                     <span class="order-no">${o.id}</span>
-                    <span class="order-pics">${o.items.slice(0, 3).map((i) => Art.img(i)).join('')}</span>
                     <span class="order-what">${o.items.map((i) => `${i.quantity > 1 ? `${i.quantity} × ` : ''}${esc(title(i.name))}`).join(', ')}
                         <small>${clockTime(o.created_at)}, ${esc(o.payment_method)}${o.table_number ? `, table ${esc(o.table_number)}` : ''}${o.customer_name ? `, ${esc(o.customer_name)}` : ''}</small>
                     </span>

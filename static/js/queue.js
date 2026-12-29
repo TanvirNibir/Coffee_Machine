@@ -10,34 +10,32 @@
         const ids = new Set((onBoard ? queue.ready : queue.making).map((o) => o.id));
         const fresh = known ? [...ids].filter((id) => !known.has(id)) : [];
         known = ids;
-        (onBoard ? drawBoard : drawPass)(fresh);
+        (onBoard ? drawBoard : drawPass)();
         if (fresh.length && sound) chime();
     }
 
-    function drawBoard(fresh) {
-        const number = (o) => `<div class="number ${fresh.includes(o.id) ? 'fresh' : ''}"><b>${o.call}</b>${o.customer_name ? `<span>${esc(o.customer_name)}</span>` : ''}</div>`;
-        $('#board-making').innerHTML = queue.making.map(number).join('') || '<p>No orders waiting</p>';
-        $('#board-ready').innerHTML = [...queue.ready].reverse().map(number).join('') || '<p>Your number shows here when it is ready</p>';
+    function drawBoard() {
+        const number = (o) => `<div class="number"><b>${o.call}</b>${o.customer_name ? `<span>${esc(o.customer_name)}</span>` : ''}</div>`;
+        $('#board-making').innerHTML = queue.making.map(number).join('');
+        $('#board-ready').innerHTML = [...queue.ready].reverse().map(number).join('');
     }
 
-    function drawPass(fresh) {
+    function drawPass() {
+        const where = (o) => [o.customer_name, o.table_number && `Table ${o.table_number}`, o.order_type === 'take-away' ? 'Take away' : !o.table_number && 'Dine in'].filter(Boolean).join(', ');
         $('#making').innerHTML = queue.making.map((o) => `
-            <article class="job ${fresh.includes(o.id) ? 'fresh' : ''}" data-since="${o.created_at}">
-                <header><b>${o.call}</b><span>${esc(o.customer_name || (o.order_type === 'take-away' ? 'Take away' : 'Dine in'))}
-                    <small>${o.customer_name ? (o.order_type === 'take-away' ? 'Take away' : 'Dine in') : ''}${o.table_number ? ` Table ${esc(o.table_number)}` : ''}</small></span>
-                    <time></time></header>
-                <ul>${o.items.map((i) => `<li>${Art.img(i)}<div><strong>${i.quantity > 1 ? `<em>${i.quantity} ×</em> ` : ''}${esc(title(i.name))}</strong>
-                    ${i.options.map((x) => `<span class="mod">${esc(x.name)}</span>`).join('')}${i.note ? `<span class="mod note">${esc(i.note)}</span>` : ''}</div></li>`).join('')}</ul>
-                <button type="button" class="charge" data-id="${o.id}" data-step="ready">Ready</button>
-            </article>`).join('') || `<div class="calm">${Art.img({ image: 'flatwhite' })}<p>Nothing to make. New orders show up here by themselves.</p></div>`;
+            <article class="job" data-since="${o.created_at}">
+                <header><b>${o.call}</b><span>${esc(where(o))}</span><time></time></header>
+                <ul>${o.items.map((i) => `<li><strong>${i.quantity} ${esc(title(i.name))}</strong>${[...i.options.map((x) => x.name), i.note].filter(Boolean).map((x) => `<p>${esc(x)}</p>`).join('')}</li>`).join('')}</ul>
+                <button type="button" class="btn primary" data-id="${o.id}" data-step="ready">Ready</button>
+            </article>`).join('') || '<p class="empty">No orders waiting.</p>';
         $('#ready').innerHTML = queue.ready.map((o) => `
             <div class="pick"><b>${o.call}</b><span>${esc(o.customer_name || o.items.map((i) => title(i.name)).join(', '))}</span>
                 <button type="button" class="btn" data-id="${o.id}" data-step="making">Undo</button>
-                <button type="button" class="btn primary" data-id="${o.id}" data-step="collected">Collected</button></div>`).join('') || '<p class="empty">Nothing waiting.</p>';
+                <button type="button" class="btn" data-id="${o.id}" data-step="collected">Collected</button></div>`).join('') || '<p class="empty">None.</p>';
         tick();
     }
 
-    /** Minutes since the order, warmer as it gets late. */
+    /** Minutes since the order; the ticket header changes colour after 4 and 8. */
     function tick() {
         $$('.job').forEach((job) => {
             const seconds = Math.max(0, (Date.now() - new Date(job.dataset.since)) / 1000);

@@ -459,10 +459,6 @@ def _apply_menu_item(item: MenuItem, data: Dict) -> None:
         item.cost = quantize_amount(as_decimal(data['cost'], 'Price'))
     if 'stock' in data:
         item.stock = None if data['stock'] in (None, '') else as_int(data['stock'], 'Pieces in stock')
-    if 'image' in data:
-        item.image = as_text(data['image'], 'Picture', 40)
-        if item.image and not re.fullmatch(r'[a-z]+', item.image):
-            raise BadInput('Unknown picture')
     if 'photo' in data:
         item.photo = _as_photo(data['photo'])
     if 'is_available' in data:
@@ -617,7 +613,7 @@ def _apply_shop_config(config: ShopConfig, data: Dict) -> None:
             raise BadInput('The logo link must start with https://')
     if 'primary_color' in data:
         if not re.fullmatch(r'#[0-9a-fA-F]{6}', str(data['primary_color'])):
-            raise BadInput('Colour must look like #1D3F9C')
+            raise BadInput('Colour must look like #17402F')
         config.primary_color = data['primary_color']
     if 'tax_rate' in data:
         rate = as_decimal(data['tax_rate'], 'Tax rate')

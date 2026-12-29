@@ -295,4 +295,13 @@ def test_comparison_with_last_week(app, kim, item):
     db.session.commit()
     if order.created_at < ReportService.period_bounds(today, today)[1] - timedelta(days=7):
         assert ReportService.summary(today, today)['previous']['takings'] == 0
+    order.created_at -= timedelta(days=7)  # clear of the week, whatever the time of day
+    db.session.commit()
     assert ReportService.summary(today - timedelta(days=6), today)['by_day'] == [0] * 7
+
+
+@pytest.mark.parametrize('colour, text, deep', [('#17402F', '#FFFFFF', '#102D21'), ('#FFE08A', '#1A1A1A', '#FFE9AD')])
+def test_any_brand_colour_stays_readable(boss, colour, text, deep):
+    boss.put('/shop-config', primary_color=colour)
+    page = boss.http.get('/').get_data(as_text=True)
+    assert f'--on-brand: {text}; --brand-deep: {deep}' in page

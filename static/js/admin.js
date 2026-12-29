@@ -8,7 +8,6 @@
     const amount = (value) => money(toCents(value));
     const period = $('#period');
     let items = [];
-    let picture = null; // chosen in the item dialog; null picks one by name
 
     const loaders = { sales: loadSales, orders: loadOrders, menu: loadMenu, choices: loadChoices, stock: loadStock, staff: loadStaff, settings: loadSettings };
     const currentPage = () => (PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'sales');
@@ -46,38 +45,44 @@
         const report = await Api.get(`/reports/summary?${query}`);
         const oneDay = report.start === report.end;
         const before = oneDay ? `last ${shopTime(`${report.previous.start}T12:00:00Z`, { weekday: 'long' })}` : `${shortDate(report.previous.start)} to ${shortDate(report.previous.end)}`;
-        const wait = report.average_wait === null ? '–' : `${Math.floor(report.average_wait / 60)}:${String(report.average_wait % 60).padStart(2, '0')}`;
-        const best = report.by_item[0];
-        const sold = report.by_item.reduce((sum, i) => sum + i.quantity, 0);
-
+        const wait = report.average_wait === null ? '-' : `${Math.floor(report.average_wait / 60)}:${String(report.average_wait % 60).padStart(2, '0')}`;
+        const row = (label, value, note = '') => `<tr><td>${label}${note ? `<br><small>${note}</small>` : ''}</td><td class="num">${value}</td></tr>`;
+        const methods = Object.entries(report.by_method).sort();
         $('#sales-body').innerHTML = `
-            <div class="hero">
-                <div class="hero-main"><p>Takings</p><strong>${amount(report.takings)}</strong>${compare(report.takings, report.previous.takings, before + (report.partial ? ' by this time' : ''))}</div>
-                <dl>
-                    <div><dt>Orders</dt><dd>${number(report.orders)}</dd></div>
-                    <div><dt>Average order</dt><dd>${amount(report.average)}</dd></div>
-                    <div><dt>Items sold</dt><dd>${number(sold)}</dd></div>
-                    <div><dt>Average wait</dt><dd>${wait}</dd></div>
-                </dl>
-                ${best ? `<figure style="--ground:${Art.ground(best)}">${Art.img(best)}<figcaption><b>${esc(title(best.name))}</b> Best seller, ${best.quantity} sold</figcaption></figure>` : ''}
+            <div class="two">
+                <table class="framed"><tbody>
+                    ${row('Sales', amount(report.gross))}
+                    ${row(`Refunds (${report.refund_count})`, amount(-report.refunds))}
+                    <tr class="strong"><td>Takings</td><td class="num">${amount(report.takings)}</td></tr>
+                    ${row(`Same period before${report.partial ? ', up to this time' : ''}`, `${amount(report.previous.takings)}${change(report.takings, report.previous.takings)}`, esc(title(before)))}
+                    ${row(`${esc(shop.tax_label)} included`, amount(report.tax))}
+                    ${row('Discounts given', amount(report.discounts))}
+                </tbody></table>
+                <table class="framed"><tbody>
+                    ${methods.map(([name, value]) => row(esc(title(name)), amount(value), name === 'cash' ? 'Expected in the drawer, plus the float' : '')).join('')}
+                    ${row('Orders', number(report.orders))}
+                    ${row('Average order', amount(report.average))}
+                    ${row('Average wait', wait)}
+                </tbody></table>
             </div>
-            ${report.orders || report.refund_count ? `<div class="grid">
-                <div class="panel wide"><div class="panel-head"><h3>${oneDay ? 'Sales by hour' : 'Sales by day'}</h3>
-                    <ul class="legend"><li><i class="now"></i>${oneDay ? 'This day' : 'This period'}</li><li><i class="then"></i>${esc(title(before))}</li></ul></div>
-                    ${oneDay ? hours(report) : days(report)}</div>
-                <div class="panel"><h3>Money in</h3>${moneyIn(report)}</div>
-                <div class="panel wide"><h3>Best sellers</h3>${ranking(report.by_item)}</div>
-                <div class="panel"><h3>Team</h3><ul class="team">${report.by_cashier.map((p) => `<li><b>${esc(p.name.charAt(0).toUpperCase())}</b><span>${esc(p.name)}<small>${plural(p.orders, 'order')}</small></span><strong>${amount(p.total)}</strong></li>`).join('')}</ul></div>
-            </div>` : '<p class="panel empty">No sales in this period.</p>'}`;
+            ${report.orders || report.refund_count ? `
+            <div class="panel sub"><div class="panel-head"><h3>${oneDay ? 'Sales by hour' : 'Sales by day'}</h3>
+                <ul class="legend"><li><i class="now"></i>${oneDay ? 'This day' : 'This period'}</li><li><i class="then"></i>${esc(title(before))}</li></ul></div>
+                ${oneDay ? hours(report) : days(report)}</div>
+            <div class="two">
+                <table class="framed"><thead><tr><th>Item</th><th class="num">Sold</th><th class="num">${shop.prices_include_tax ? 'Amount' : `Before ${esc(shop.tax_label)}`}</th></tr></thead>
+                    <tbody>${report.by_item.map((i) => `<tr><td>${esc(title(i.name))}</td><td class="num">${i.quantity}</td><td class="num">${amount(i.revenue)}</td></tr>`).join('')}</tbody></table>
+                <table class="framed"><thead><tr><th>Staff</th><th class="num">Orders</th><th class="num">Sales</th></tr></thead>
+                    <tbody>${report.by_cashier.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${p.orders}</td><td class="num">${amount(p.total)}</td></tr>`).join('')}</tbody></table>
+            </div>` : '<p class="empty">No sales in this period.</p>'}`;
     }
 
     const shortDate = (day) => new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', day: 'numeric', month: 'short' }).format(new Date(`${day}T00:00:00Z`));
 
-    function compare(now, then, label) {
-        if (!then) return `<span class="delta">Nothing to compare with ${esc(label)}</span>`;
-        const change = Math.round(((now - then) / then) * 100);
-        const word = change === 0 ? 'Same as' : `${Math.abs(change)}% ${change > 0 ? 'more' : 'less'} than`;
-        return `<span class="delta ${change > 0 ? 'up' : change < 0 ? 'down' : ''}">${word} ${esc(label)}</span>`;
+    function change(now, then) {
+        if (!then) return '';
+        const percent = Math.round(((now - then) / then) * 100);
+        return ` (${percent > 0 ? '+' : ''}${percent}%)`;
     }
 
     /** From an hour before the first sale to an hour after the last. */
@@ -101,34 +106,14 @@
     /** Columns for this period, with a line across each at the earlier level. */
     function chart(points) {
         const top = Math.max(...points.map((p) => Math.max(p.now, p.then || 0)), 1);
-        const peak = points.reduce((best, p, i) => (p.now > points[best].now ? i : best), 0);
         const every = Math.ceil(points.length / 12);
-        const height = (value) => `calc((100% - 52px) * ${(value / top).toFixed(4)})`;
-        return `<div class="columns-chart">${points.map((p, i) => `
-            <div class="col ${i === peak && p.now ? 'peak' : ''}" tabindex="0" aria-label="${esc(p.full)}: ${amount(p.now)}, before ${amount(p.then || 0)}">
-                <span class="tip"><b>${amount(p.now)}</b><span>${esc(p.full)}, before ${amount(p.then || 0)}</span></span>
-                ${p.then ? `<i class="then" style="bottom:calc(28px + ${height(p.then)})"></i>` : ''}
+        const height = (value) => `calc((100% - 32px) * ${(value / top).toFixed(4)})`;
+        return `<div class="chart">${points.map((p, i) => `
+            <div class="col" tabindex="0" aria-label="${esc(p.full)}: ${amount(p.now)}, before ${amount(p.then || 0)}">
+                <span class="tip">${esc(p.full)}: ${amount(p.now)} (before: ${amount(p.then || 0)})</span>
+                ${p.then ? `<i class="then" style="bottom:calc(24px + ${height(p.then)})"></i>` : ''}
                 <i class="now" style="height:${height(p.now)}"></i><span class="name">${i % every ? '' : esc(p.name)}</span>
             </div>`).join('')}</div>`;
-    }
-
-    function moneyIn(report) {
-        const methods = Object.entries(report.by_method).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-        const all = methods.reduce((sum, [, v]) => sum + v, 0);
-        return `${all ? `<div class="split">${methods.map(([name, v]) => `<i class="${esc(name)}" style="flex-grow:${(v / all).toFixed(4)}"></i>`).join('')}</div>` : ''}
-            <dl class="facts">
-                ${methods.map(([name, v]) => `<div><dt><i class="${esc(name)}"></i>${esc(title(name))}${name === 'cash' ? '<small>Should be in the drawer, on top of the float</small>' : ''}</dt><dd>${amount(v)}</dd></div>`).join('')}
-                ${report.discounts ? `<div><dt>Discounts given</dt><dd>${amount(-report.discounts)}</dd></div>` : ''}
-                ${report.refund_count ? `<div><dt>${plural(report.refund_count, 'refund')}</dt><dd>${amount(-report.refunds)}</dd></div>` : ''}
-                <div><dt>${esc(shop.tax_label)} inside takings</dt><dd>${amount(report.tax)}</dd></div>
-            </dl>`;
-    }
-
-    function ranking(list) {
-        const most = Math.max(...list.map((i) => i.quantity), 1);
-        const row = (i) => `<li><span class="thumb" style="--ground:${Art.ground(i)}">${Art.img(i)}</span>
-            <span class="rank-name">${esc(title(i.name))}<i style="width:${Math.max(0, (i.quantity / most) * 100).toFixed(1)}%"></i></span><b>${i.quantity}</b><span class="rank-money">${amount(i.revenue)}</span></li>`;
-        return `<ul class="rank">${list.slice(0, 6).map(row).join('')}</ul>${list.length > 6 ? `<details class="more"><summary>Show ${list.length - 6} more</summary><ul class="rank">${list.slice(6).map(row).join('')}</ul></details>` : ''}`;
     }
 
     /* Orders */
@@ -148,20 +133,17 @@
         items = await Api.get('/admin/menu');
         const groups = [...new Set(items.map((i) => i.category))];
         $('#sections').innerHTML = [...new Set(['coffee', 'tea', 'snack', ...groups])].map((c) => `<option value="${esc(title(c))}">`).join('');
-        $('#menu-body').innerHTML = groups.map((group) => `
-            <h3 class="sub">${esc(group === 'snack' ? 'Snacks' : title(group))}</h3>
-            <div class="cards">${items.filter((i) => i.category === group).map((i) => `
-                <div class="card ${i.is_available ? '' : 'off'}" style="--ground:${Art.ground(i)}">
-                    <button type="button" class="card-main" data-edit="${i.id}">${Art.img(i)}
-                        <span class="card-name">${esc(title(i.name))}</span><small>${esc(recipe(i))}</small><b>${amount(i.cost)}</b></button>
-                    <label class="switch"><input type="checkbox" role="switch" data-toggle="${i.id}" ${i.is_available ? 'checked' : ''}><span>On the till</span></label>
-                </div>`).join('')}</div>`).join('') || '<p class="empty">No items yet. Add your first one.</p>';
+        $('#menu-body').innerHTML = items.length ? `<div class="scroll framed"><table>
+            <thead><tr><th>Item</th><th class="wide-only">Section</th><th class="wide-only">Uses</th><th class="num">In stock</th><th class="num">Price</th><th>On till</th></tr></thead>
+            <tbody>${groups.flatMap((group) => items.filter((i) => i.category === group)).map((i) => `<tr class="${i.is_available ? '' : 'off'}">
+                <td>${photoUrl(i) ? `<img src="${esc(photoUrl(i))}" alt="">` : ''}<button type="button" class="link" data-edit="${i.id}">${esc(title(i.name))}</button></td>
+                <td class="wide-only">${esc(sectionName(i.category))}</td><td class="wide-only muted">${esc(recipe(i))}</td>
+                <td class="num">${i.stock ?? '-'}</td><td class="num">${amount(i.cost)}</td>
+                <td><input type="checkbox" data-toggle="${i.id}" aria-label="${esc(title(i.name))} on the till" ${i.is_available ? 'checked' : ''}></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No items yet.</p>';
     }
 
     function recipe(item) {
-        const parts = Object.entries(UNITS).filter(([name]) => item[name]).map(([name, unit]) => `${item[name]} ${unit} ${name}`);
-        if (item.stock !== null) parts.push(`${item.stock} in stock`);
-        return parts.join(', ') || 'Not counted';
+        return Object.entries(UNITS).filter(([name]) => item[name]).map(([name, unit]) => `${item[name]} ${unit} ${name}`).join(', ') || '-';
     }
 
     function readItem(form) {
@@ -172,7 +154,6 @@
             stock: form.stock.value === '' ? null : Number(form.stock.value),
             water: Number(form.water.value), milk: Number(form.milk.value), coffee: Number(form.coffee.value),
             is_available: form.is_available.checked,
-            image: picture,
         };
     }
 
@@ -191,26 +172,11 @@
         fields.stock.value = item?.stock ?? '';
         Object.keys(UNITS).forEach((name) => { fields[name].value = item?.[name] || ''; });
         fields.is_available.checked = item ? item.is_available : true;
-        picture = item?.image ?? null;
         let photo; // undefined: unchanged, null: removed, text: a new one
-        const hasPhoto = () => (photo === undefined ? Boolean(item?.has_photo) : Boolean(photo));
         const preview = () => {
-            const draft = readItem(fields);
-            const shown = { ...draft, id: item?.id, category: draft.category.toLowerCase(), photo, has_photo: photo === undefined && item?.has_photo };
-            $('#item-art').innerHTML = Art.img(shown);
-            $('#item-art').style.setProperty('--ground', Art.ground(shown));
-            $('#item-nophoto').hidden = !hasPhoto();
-            $('#gallery').hidden = hasPhoto();
-            $('#gallery').innerHTML = Art.library.map((p) => `<button type="button" role="radio" data-picture="${p.id}" aria-checked="${p.id === Art.key(shown)}" aria-label="${esc(p.label)}" title="${esc(p.label)}" style="--ground:${p.ground}">${Art.img({ image: p.id })}</button>`).join('');
-        };
-        form.oninput = (event) => { if (event.target.type !== 'file') preview(); };
-        $('#gallery').onclick = (event) => {
-            const choice = event.target.closest('[data-picture]');
-            if (!choice) return;
-            const left = $('#gallery').scrollLeft;
-            picture = choice.dataset.picture;
-            preview();
-            $('#gallery').scrollLeft = left;
+            const src = photo === undefined ? (item ? photoUrl(item) : '') : photo || '';
+            $('#item-preview').hidden = $('#item-nophoto').hidden = !src;
+            if (src) $('#item-preview').src = src;
         };
         $('#item-photo').onchange = async (event) => {
             const file = event.target.files[0];
@@ -234,7 +200,7 @@
         };
         $('#delete-item').onclick = () => {
             $('#confirm-title').textContent = `Delete ${title(item.name)}?`;
-            $('#confirm-text').textContent = 'It disappears from the menu for good. Past orders and reports keep it. To hide it for now, turn off “Show on the till” instead.';
+            $('#confirm-text').textContent = 'Past orders and reports keep it. To hide it for a while, untick “Show on till” instead.';
             $('#confirm-yes').onclick = (event) => withButton(event.currentTarget, async () => {
                 await Api.delete(`/admin/menu/${item.id}`);
                 $('#confirm-dialog').close();
@@ -272,22 +238,23 @@
         const all = [...new Set(items.map((i) => i.category))];
         $('#choices-body').innerHTML = choices.map((g, i) => `
             <div class="panel group" data-group="${i}">
-                <div class="group-head"><input class="input" data-set="name" maxlength="40" value="${esc(g.name)}" placeholder="Size" aria-label="Name of this choice">
+                <div class="group-head"><input class="input" data-set="name" maxlength="40" value="${esc(g.name)}" placeholder="Name" aria-label="Group name">
                     <button type="button" class="btn danger" data-act="drop-group">Remove</button></div>
-                <div class="chips" role="group" aria-label="Menu sections">${all.map((s) => `<button type="button" data-section="${esc(s)}" aria-pressed="${g.sections.includes(s)}">${esc(title(s))}</button>`).join('')}</div>
-                <label class="check"><input type="checkbox" data-set="multiple" ${g.multiple ? 'checked' : ''}> Several can be picked</label>
-                <label class="check"><input type="checkbox" data-set="only_with_milk" ${g.only_with_milk ? 'checked' : ''}> Only for drinks with milk</label>
-                <ul>${g.options.map((o, j) => `<li data-option="${j}"><input class="input" data-set="name" maxlength="40" value="${esc(o.name)}" placeholder="Large" aria-label="Answer">
+                <div class="checks">${all.map((s) => `<label class="check"><input type="checkbox" data-section="${esc(s)}" ${g.sections.includes(s) ? 'checked' : ''}> ${esc(sectionName(s))}</label>`).join('')}</div>
+                <ul>${g.options.map((o, j) => `<li data-option="${j}"><input class="input" data-set="name" maxlength="40" value="${esc(o.name)}" placeholder="Option" aria-label="Option">
                     <label class="price">+${esc(shop.currency_symbol)}<input class="input" data-set="price" type="number" min="0" step="0.01" inputmode="decimal" value="${o.price ? o.price.toFixed(2) : ''}" placeholder="0.00" aria-label="Extra price"></label>
-                    <button type="button" class="btn" data-act="drop-option" aria-label="Remove ${esc(o.name)}">×</button></li>`).join('')}</ul>
-                <button type="button" class="btn" data-act="add-option">Add an answer</button>
-            </div>`).join('') || '<p class="panel empty">No choices yet. Add one for sizes, milk or extra shots.</p>';
+                    <button type="button" class="btn" data-act="drop-option" aria-label="Remove ${esc(o.name)}">Remove</button></li>`).join('')}</ul>
+                <button type="button" class="btn" data-act="add-option">Add option</button>
+                <div class="checks"><label class="check"><input type="checkbox" data-set="multiple" ${g.multiple ? 'checked' : ''}> More than one can be picked</label>
+                <label class="check"><input type="checkbox" data-set="only_with_milk" ${g.only_with_milk ? 'checked' : ''}> Only drinks with milk</label></div>
+            </div>`).join('') || '<p class="panel empty">Nothing here yet.</p>';
     }
 
     $('#choices-body').addEventListener('input', (event) => {
-        const field = event.target.dataset.set;
-        if (!field) return;
+        const { set: field, section } = event.target.dataset;
         const group = choices[event.target.closest('[data-group]').dataset.group];
+        if (section) group.sections = event.target.checked ? [...group.sections, section] : group.sections.filter((s) => s !== section);
+        if (!field) return;
         const row = event.target.closest('[data-option]');
         const target = row ? group.options[row.dataset.option] : group;
         target[field] = event.target.type === 'checkbox' ? event.target.checked : field === 'price' ? Number(event.target.value) : event.target.value;
@@ -297,8 +264,7 @@
         if (!button) return;
         const index = button.closest('[data-group]').dataset.group;
         const group = choices[index];
-        const { act, section } = button.dataset;
-        if (section) group.sections = group.sections.includes(section) ? group.sections.filter((s) => s !== section) : [...group.sections, section];
+        const { act } = button.dataset;
         if (act === 'drop-group') choices.splice(index, 1);
         if (act === 'drop-option') group.options.splice(button.closest('[data-option]').dataset.option, 1);
         if (act === 'add-option') group.options.push({ name: '', price: 0 });
@@ -321,24 +287,14 @@
     async function loadStock() {
         const [stock] = await Promise.all([Api.get('/inventory'), Api.get('/admin/menu').then((list) => { items = list; })]);
         const lowItems = items.filter((i) => i.stock !== null && i.stock <= LOW_PIECES);
-        $('#stock-body').innerHTML = `<div class="levels">${Object.entries(UNITS).map(([name, unit]) => {
-            const low = stock[name] < stock[`low_${name}`];
-            const big = stock[name] >= 1000;
-            // Full at five times the warning level
-            const level = Math.min(100, (stock[name] / Math.max(1, stock[`low_${name}`] * 5)) * 100);
-            return `<div class="level ${name} ${low ? 'low' : ''}"><i style="height:${level.toFixed(0)}%"></i><span>${title(name)}</span><strong>${big ? (stock[name] / 1000).toFixed(1) : stock[name]} <small>${big ? (unit === 'g' ? 'kg' : 'litres') : unit}</small></strong>
-                ${low ? '<span class="tag warn">Running low</span>' : `<span class="muted">Warns below ${number(stock[`low_${name}`])} ${unit}</span>`}</div>`;
-        }).join('')}</div>`;
+        const rows = Object.entries(UNITS).map(([name, unit]) => ({ name, left: `${number(stock[name])} ${unit}`, warn: `${number(stock[`low_${name}`])} ${unit}`, low: stock[name] < stock[`low_${name}`] }))
+            .concat(items.filter((i) => i.stock !== null).map((i) => ({ id: i.id, name: i.name, left: i.stock, warn: LOW_PIECES + 1, low: i.stock <= LOW_PIECES, out: !i.stock })));
+        $('#stock-body').innerHTML = `<div class="scroll framed"><table><thead><tr><th>Item</th><th class="num">In stock</th><th class="num">Warn below</th><th></th></tr></thead>
+            <tbody>${rows.map((r) => `<tr><td>${r.id ? `<button type="button" class="link" data-edit="${r.id}">${esc(title(r.name))}</button>` : esc(title(r.name))}</td><td class="num">${r.left}</td><td class="num">${r.warn}</td>
+                <td>${r.out ? '<span class="tag bad">Sold out</span>' : r.low ? '<span class="tag warn">Low</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`;
         const form = $('#count-form').elements;
         ['water', 'milk', 'coffee', 'low_water', 'low_milk', 'low_coffee'].forEach((name) => { form[name].value = stock[name]; });
 
-        const counted = items.filter((i) => i.stock !== null);
-        $('#pieces-body').innerHTML = counted.length ? `<div class="panel rows">${counted.map((i) => `
-            <div class="row"><button type="button" class="row-main" data-edit="${i.id}">
-                <span class="thumb" style="--ground:${Art.ground(i)}">${Art.img(i)}</span><span class="row-text">${esc(title(i.name))}</span>
-                ${lowItems.includes(i) ? `<span class="tag warn">${i.stock ? 'Running low' : 'Sold out'}</span>` : ''}
-                <span class="row-price">${i.stock}</span></button></div>`).join('')}</div>`
-            : '<p class="panel muted">Nothing is counted by the piece. To count croissants, open one in Menu and fill in “Pieces in stock”.</p>';
         showAlert(Object.keys(UNITS).filter((name) => stock[name] < stock[`low_${name}`]).length + lowItems.length);
     }
 
@@ -354,12 +310,10 @@
         const people = await Api.get('/admin/users');
         const body = $('#staff-body');
         const me = Number(body.dataset.me);
-        body.innerHTML = `<div class="panel rows">${people.map((p) => `
-            <div class="row ${p.is_active ? '' : 'off'}"><div class="row-main">
-                <span class="row-text">${esc(p.username)}${p.id === me ? ' (you)' : ''}<small>${title(p.role)}${p.last_login ? `, last in ${dateTime(p.last_login)}` : ', not signed in yet'}</small></span>
-                ${p.is_active ? '' : '<span class="tag">Switched off</span>'}
-                ${p.id === me ? '<a class="btn" href="/password">Change password</a>' : `<button type="button" class="btn" data-person="${p.id}">Edit</button>`}
-            </div></div>`).join('')}</div>`;
+        body.innerHTML = `<div class="scroll framed"><table><thead><tr><th>Name</th><th>Role</th><th class="wide-only">Last sign-in</th><th></th></tr></thead>
+            <tbody>${people.map((p) => `<tr class="${p.is_active ? '' : 'off'}"><td>${esc(p.username)}${p.is_active ? '' : ' (switched off)'}</td><td>${title(p.role)}</td>
+                <td class="wide-only">${p.last_login ? dateTime(p.last_login) : 'Never'}</td>
+                <td class="num">${p.id === me ? '<a class="btn" href="/password">Change password</a>' : `<button type="button" class="btn" data-person="${p.id}">Edit</button>`}</td></tr>`).join('')}</tbody></table></div>`;
         body.onclick = (event) => {
             const button = event.target.closest('[data-person]');
             if (button) editPerson(people.find((p) => p.id === Number(button.dataset.person)));
@@ -440,7 +394,7 @@
         try {
             await Api.put(`/admin/menu/${box.dataset.toggle}`, { is_available: box.checked });
             items.find((i) => i.id === Number(box.dataset.toggle)).is_available = box.checked;
-            box.closest('.card').classList.toggle('off', !box.checked);
+            box.closest('tr').classList.toggle('off', !box.checked);
         } catch (error) {
             box.checked = !box.checked;
             toast(error.message, 'bad');

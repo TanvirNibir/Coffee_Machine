@@ -4,9 +4,6 @@
     const mode = form.dataset.mode;
     const error = $('#auth-error');
 
-    $('#wall').innerHTML = ['flatwhite', 'croissant', 'icedtea', 'matcha', 'doughnut', 'cappuccino', 'cake', 'latte', 'cookie']
-        .map((image) => `<div style="--ground:${Art.ground({ image })}">${Art.img({ image })}</div>`).join('');
-
     if (mode === 'setup') {
         const zones = Intl.supportedValuesOf?.('timeZone') || [];
         const here = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';

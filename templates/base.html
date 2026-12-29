@@ -1,6 +1,6 @@
 {% set cfg = shop() %}
 <!DOCTYPE html>
-<html lang="en" data-static="{{ url_for('static', filename='') }}">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -11,7 +11,7 @@
     <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     {% block styles %}{% endblock %}
-    <style>:root { --brand: {{ cfg.primary_color }}; --on-brand: {{ cfg.on_primary }}; --shell: {{ cfg.shade(0.13, 0.62) }}; --shell-2: {{ cfg.shade(0.2, 0.55) }}; --shell-3: {{ cfg.shade(0.3, 0.45) }}; }</style>
+    <style>:root { --brand: {{ cfg.primary_color }}; --on-brand: {{ cfg.on_primary }}; --brand-deep: {{ cfg.primary_deep }}; {% if cfg.on_primary != '#FFFFFF' %}--veil: 0 0 0; --mark: var(--ink); {% endif %}}</style>
 </head>
 <body class="{% block body_class %}{% endblock %}">
     {% block content %}{% endblock %}
@@ -23,7 +23,7 @@
         <form>
             <h2>Refund order</h2>
             <p id="refund-text"></p>
-            <label class="field">Reason <input name="reason" maxlength="200" placeholder="Wrong drink, spilled, changed mind"></label>
+            <label class="field">Reason <input name="reason" maxlength="200" ></label>
             <div class="dialog-actions">
                 <button type="button" class="btn" data-close>Cancel</button>
                 <button type="submit" class="btn danger solid">Refund order</button>
@@ -35,7 +35,6 @@
 
     {% if user or mode %}<script type="application/json" id="shop-data">{{ cfg.to_dict()|tojson }}</script>{% endif %}
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/art.js') }}"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

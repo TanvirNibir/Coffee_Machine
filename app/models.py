@@ -1,5 +1,4 @@
 """Database models."""
-import colorsys
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -34,7 +33,6 @@ class MenuItem(db.Model):
     cost = db.Column(db.Numeric(10, 2), nullable=False)
     stock = db.Column(db.Integer, nullable=True)  # pieces left; NULL means not counted
     is_available = db.Column(db.Boolean, default=True, nullable=False, index=True)
-    image = db.Column(db.String(40))  # a picture from static/img/items; NULL picks one by name
     photo = db.deferred(db.Column(db.Text))  # the shop's own photo as a data URL
     created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, default=utcnow, onupdate=utcnow)
@@ -57,7 +55,6 @@ class MenuItem(db.Model):
             'coffee': self.coffee,
             'cost': float(self.cost),
             'stock': self.stock,
-            'image': self.image,
             'is_available': self.is_available,
         }
 
@@ -296,7 +293,7 @@ class ShopConfig(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     shop_name = db.Column(db.String(200), default='Coffee Machine', nullable=False)
     logo_url = db.Column(db.String(500), nullable=True)
-    primary_color = db.Column(db.String(7), default='#7A1238', nullable=False)
+    primary_color = db.Column(db.String(7), default='#17402F', nullable=False)
     address = db.Column(db.String(500), nullable=True)
     phone = db.Column(db.String(50), nullable=True)
     email = db.Column(db.String(100), nullable=True)
@@ -329,14 +326,14 @@ class ShopConfig(db.Model):
         """Text colour that stays readable on the brand colour (WCAG luminance)."""
         channels = [int(self.primary_color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
         r, g, b = (c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
-        return '#FFFFFF' if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.26 else '#14203A'
+        return '#FFFFFF' if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.26 else '#1A1A1A'
 
-    def shade(self, lightness: float, max_saturation: float = 1.0) -> str:
-        """The brand hue at another lightness, for the dark frame around the screens."""
-        r, g, b = (int(self.primary_color[i:i + 2], 16) / 255 for i in (1, 3, 5))
-        hue, _, saturation = colorsys.rgb_to_hls(r, g, b)
-        return '#' + ''.join(f'{round(c * 255):02X}' for c in
-                             colorsys.hls_to_rgb(hue, lightness, min(saturation, max_saturation)))
+    @property
+    def primary_deep(self) -> str:
+        """A step away from the text colour, for the top bar above the menu wall."""
+        towards = 0 if self.on_primary == '#FFFFFF' else 255
+        channels = [int(self.primary_color[i:i + 2], 16) for i in (1, 3, 5)]
+        return '#' + ''.join(f'{round(c * 0.7 + towards * 0.3):02X}' for c in channels)
 
     def to_dict(self) -> Dict:
         return {

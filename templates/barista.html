@@ -1,17 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Barista, {{ cfg.shop_name }}{% endblock %}
+{% block title %}Barista - {{ cfg.shop_name }}{% endblock %}
 {% block body_class %}barista-page{% endblock %}
 {% block content %}
 <header class="bar">
     <h1 data-shop-name>{{ cfg.shop_name }}</h1>
     {% with here = 'barista' %}{% include '_nav.html' %}{% endwith %}
     <span class="offline-note" role="status">No connection</span>
-    <button type="button" class="bar-btn end" id="sound-btn" aria-pressed="false">Sound off</button>
-    <a class="bar-btn" href="/board">Customer screen</a>
+    <button type="button" class="btn end" id="sound-btn" aria-pressed="false">Sound off</button>
+    <a class="btn" href="/board">Customer screen</a>
 </header>
 <div class="pass">
     <main><h2>To make</h2><div class="jobs" id="making"></div></main>
-    <aside><h2>Ready to collect</h2><div class="picked" id="ready"></div></aside>
+    <aside><h2>Ready</h2><div id="ready"></div></aside>
 </div>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/queue.js') }}"></script>{% endblock %}

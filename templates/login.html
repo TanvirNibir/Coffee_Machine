@@ -2,7 +2,6 @@
 {% block body_class %}auth-page{% endblock %}
 {% block content %}
 <main class="auth">
-    <div class="wall" id="wall" aria-hidden="true"></div>
     <form id="auth-form" class="auth-form" data-mode="{{ mode }}">
         {% if mode == 'setup' %}
         <h1>Set up your shop</h1>
@@ -30,8 +29,7 @@
         <label class="field">Current password <input name="current_password" type="password" required autocomplete="current-password" autofocus></label>
         {% else %}
         <h1 data-shop-name>{{ cfg.shop_name }}</h1>
-        <p class="lead">Sign in to open the till.</p>
-        <label class="field">Username <input name="username" required autocomplete="username" autocapitalize="none" autofocus></label>
+                <label class="field">Username <input name="username" required autocomplete="username" autocapitalize="none" autofocus></label>
         {% endif %}
         <label class="field">{{ 'Password' if mode == 'login' else 'New password' }}
             <input name="password" type="password" required {% if mode == 'login' %}autocomplete="current-password"{% else %}minlength="8" autocomplete="new-password"{% endif %}>
@@ -40,7 +38,7 @@
         <label class="field">New password again <input name="repeat" type="password" required autocomplete="new-password"></label>
         {% endif %}
         <p id="auth-error" class="form-error" role="alert" hidden></p>
-        <button type="submit" class="btn primary big">{{ {'setup': 'Open the shop', 'password': 'Save password', 'login': 'Sign in'}[mode] }}</button>
+        <button type="submit" class="btn primary big">{{ {'setup': 'Save and open till', 'password': 'Save password', 'login': 'Sign in'}[mode] }}</button>
         {% if mode == 'password' and not user.must_change_password %}<a class="btn big" href="/">Back to the till</a>{% endif %}
     </form>
 </main>

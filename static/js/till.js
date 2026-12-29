@@ -4,7 +4,6 @@
     const HELD = 'till-held-2';
     const NOTES = [500, 1000, 2000, 5000, 10000, 20000]; // cents
     const isManager = Boolean($('a[href="/admin"]'));
-    const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
     let menu = [];
     let groups = []; // sizes, milk, extras
@@ -71,36 +70,36 @@
     const popular = () => menu.filter((item) => item.sold > 0).sort((a, b) => b.sold - a.sold).slice(0, 10);
 
     function renderSections() {
-        const all = [{ id: 'all', name: 'All', pic: { image: 'cappuccino' } }];
-        if (popular().length > 3) all.push({ id: '*', name: 'Popular', pic: popular()[0] });
-        sections().forEach((name) => all.push({ id: name, name: name === 'snack' ? 'Snacks' : title(name), pic: menu.find((i) => i.category === name && !i.sold_out) || menu.find((i) => i.category === name) }));
-        if (!all.some((s) => s.id === section)) section = 'all';
-        $('#tabs').innerHTML = all.map((s) => `<button type="button" data-section="${esc(s.id)}" aria-pressed="${s.id === section}" style="--ground:${Art.ground(s.pic)}">${Art.img(s.pic)}<span>${esc(s.name)}</span></button>`).join('');
+        const all = [['all', 'All'], ...(popular().length > 3 ? [['*', 'Popular']] : []), ...sections().map((name) => [name, sectionName(name)])];
+        if (!all.some(([id]) => id === section)) section = 'all';
+        $('#tabs').innerHTML = all.map(([id, name]) => `<button type="button" data-section="${esc(id)}" aria-pressed="${id === section}">${esc(name)}</button>`).join('');
     }
 
     function renderTiles() {
         const words = $('#search').value.trim().toLowerCase();
-        const place = sections();
-        const shown = words ? menu.filter((item) => item.name.includes(words))
-            : section === '*' ? popular()
-                : menu.filter((item) => section === 'all' || item.category === section).sort((a, b) => place.indexOf(a.category) - place.indexOf(b.category));
-        $('#tiles').innerHTML = shown.map((item) => {
-            const count = countOf(item.id);
-            const left = item.stock === null ? null : item.stock - count;
-            const out = item.sold_out || (left !== null && left <= 0);
-            return `<button type="button" class="tile" data-id="${item.id}" style="--ground:${Art.ground(item)}" ${out ? 'disabled' : ''}>
-                ${Art.img(item)}
-                <span class="tile-name">${esc(title(item.name))}</span>
-                <span class="tile-price">${money(toCents(item.cost))}</span>
-                ${out ? '<span class="tile-flag">Sold out</span>' : left !== null && left <= 3 ? `<span class="tile-flag">${left} left</span>` : ''}
-                ${count ? `<span class="tile-count" aria-label="${count} on this order">${count}</span>` : ''}
-            </button>`;
-        }).join('') || `<p class="empty">${words ? `Nothing called “${esc(words)}”.` : 'The menu is empty. Add items in the back office.'}</p>`;
+        const keys = (items) => (items.length ? `<div class="keys">${items.map(keyHtml).join('')}</div>` : '');
+        let html;
+        if (words) html = keys(menu.filter((item) => item.name.includes(words)));
+        else if (section === '*') html = keys(popular());
+        else if (section !== 'all') html = keys(menu.filter((item) => item.category === section));
+        else html = sections().map((name) => `<section><h2>${esc(sectionName(name))}</h2>${keys(menu.filter((item) => item.category === name))}</section>`).join('');
+        $('#tiles').innerHTML = html || `<p class="empty">${words ? `No item matches “${esc(words)}”.` : 'The menu is empty. Add items in the back office.'}</p>`;
+    }
+
+    function keyHtml(item) {
+        const count = countOf(item.id);
+        const left = item.stock === null ? null : item.stock - count;
+        const out = item.sold_out || (left !== null && left <= 0);
+        const photo = photoUrl(item);
+        return `<button type="button" class="key ${count ? 'on' : ''}" data-id="${item.id}" ${out ? 'disabled' : ''}>
+            ${photo ? `<img src="${esc(photo)}" alt="">` : ''}<b>${esc(title(item.name))}</b>
+            <span><span class="cost">${money(toCents(item.cost))}</span>${out ? '<em>Sold out</em>' : left !== null && left <= 3 ? `<em>${left} left</em>` : ''}${count ? `<i aria-label="${count} on this order">× ${count}</i>` : ''}</span>
+        </button>`;
     }
 
     /* Ticket */
 
-    function add(id, tile) {
+    function add(id) {
         const item = menu.find((i) => i.id === id);
         const plain = usual(item);
         const same = (l) => l.id === id && !l.note && String(l.options) === String(plain);
@@ -108,29 +107,8 @@
         if (index < 0) index = order.lines.push({ id, quantity: 0, note: '', options: plain }) - 1;
         order.lines[index].quantity += 1;
         open = index;
-        fly($('.art', tile));
         changed();
         $('.line.open')?.scrollIntoView({ block: 'nearest' });
-        $(`.tile[data-id="${id}"] .tile-count`)?.animate([{ scale: 1.5 }, { scale: 1 }], { duration: 220, easing: 'ease-out' });
-    }
-
-    /** The picture travels to the ticket, so it is clear what was added. */
-    function fly(picture) {
-        const target = $('#ticket').offsetParent ? $('#lines') : $('#peek');
-        if (calm.matches || !picture || !target) return;
-        const from = picture.getBoundingClientRect();
-        const to = target.getBoundingClientRect();
-        const ghost = picture.cloneNode();
-        Object.assign(ghost.style, { position: 'fixed', left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px`, zIndex: 9, pointerEvents: 'none' });
-        ghost.classList.add('ghost');
-        document.body.append(ghost);
-        const dx = to.left + 40 - from.left - from.width / 2;
-        const dy = to.top + Math.min(to.height / 2, 90) - from.top - from.height / 2;
-        ghost.animate([
-            { transform: 'none', opacity: 1 },
-            { transform: `translate(${dx * 0.55}px, ${dy * 0.5 - 60}px) scale(.8)`, opacity: 1, offset: 0.55 },
-            { transform: `translate(${dx}px, ${dy}px) scale(.3)`, opacity: 0.3 },
-        ], { duration: 380, easing: 'cubic-bezier(.3,.1,.4,1)' }).finished.finally(() => ghost.remove());
     }
 
     function changed() {
@@ -148,8 +126,7 @@
         const full = item.stock !== null && countOf(item.id) >= item.stock;
         return `<div class="line ${i === open ? 'open' : ''}">
             <button type="button" class="line-main" data-open="${i}" aria-expanded="${i === open}">
-                <span class="thumb" style="--ground:${Art.ground(item)}">${Art.img(item)}</span>
-                <span class="line-name">${esc(title(item.name))}<small>${esc(said || (i === open ? '' : 'Tap to change'))}</small></span>
+                <span class="line-name">${esc(title(item.name))}${said ? `<small>${esc(said)}</small>` : ''}</span>
                 <span class="line-price">${money(unitPrice(line) * line.quantity)}</span>
             </button>
             <div class="stepper">
@@ -159,15 +136,15 @@
             </div>
             ${i === open ? `<div class="choices">${choices.map((g) => {
                 const picked = g.options.find((o) => line.options.includes(o.id)) || (g.multiple ? null : g.options[0]);
-                return `<div role="group" aria-label="${esc(g.name)}">${g.options.map((o) => `<button type="button" data-option="${o.id}" aria-pressed="${g.multiple ? line.options.includes(o.id) : o === picked}">${esc(o.name)}${o.price ? ` <small>+${money(toCents(o.price))}</small>` : ''}</button>`).join('')}</div>`;
-            }).join('')}<input id="line-note" maxlength="80" placeholder="Note for the barista" aria-label="Note for the barista" autocomplete="off" value="${esc(line.note)}"></div>` : ''}
+                return `<span>${esc(g.name)}</span><div role="group" aria-label="${esc(g.name)}">${g.options.map((o) => `<button type="button" data-option="${o.id}" aria-pressed="${g.multiple ? line.options.includes(o.id) : o === picked}">${esc(o.name)}${o.price ? ` <small>+${money(toCents(o.price))}</small>` : ''}</button>`).join('')}</div>`;
+            }).join('')}<span>Note</span><input id="line-note" maxlength="80" aria-label="Note for the barista" autocomplete="off" value="${esc(line.note)}"></div>` : ''}
         </div>`;
     }
 
     function renderTicket() {
         if (order.lines.length && !menu.length) return; // still loading
         const scroll = $('#lines').scrollTop;
-        $('#lines').innerHTML = order.lines.map(lineHtml).join('') || '<div class="blank"><p>Tap an item to start</p></div>';
+        $('#lines').innerHTML = order.lines.map(lineHtml).join('') || '<p class="empty">No items</p>';
         $('#lines').scrollTop = scroll;
 
         const { discount, subtotal, tax, total } = totals();
@@ -209,8 +186,7 @@
         given = '';
         $('#pay-step').hidden = false;
         $('#done-step').hidden = true;
-        $('#pay-due').textContent = $('#card-due').textContent = money(due());
-        $('#pay-items').innerHTML = order.lines.map((line) => `<li>${line.quantity} × ${esc(title(itemOf(line).name))}</li>`).join('');
+        $('#pay-due').textContent = money(due());
         // Exact amount, then the round sums people usually hand over
         const amounts = [...new Set(NOTES.map((note) => Math.ceil(due() / note) * note))].filter((a) => a > due()).slice(0, 5);
         $('#quick').innerHTML = `<button type="button" data-amount="">Exact</button>${amounts.map((a) => `<button type="button" data-amount="${a / 100}">${money(a).replace(/\.00$/, '')}</button>`).join('')}`;
@@ -224,12 +200,14 @@
         $('#pay-cash').hidden = method !== 'cash';
         $('#pay-card').hidden = method !== 'card';
         const confirm = $('#pay-confirm');
-        confirm.textContent = method === 'card' ? 'Card approved' : 'Finish sale';
+        confirm.textContent = method === 'card' ? 'Card approved' : 'Cash received';
         const change = method === 'card' ? 0 : givenCents() - due();
         confirm.disabled = change < 0;
-        $('#cash-given').textContent = given === '' ? money(due()) : `${shop.currency_symbol}${given}`;
+        $('#cash-given').textContent = given === '' || fresh ? money(givenCents()) : `${shop.currency_symbol}${given}`;
         $$('#quick button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.amount === given));
-        $('#pay-change').innerHTML = change >= 0 ? `Change <strong>${money(change)}</strong>` : `Still missing <strong class="bad">${money(-change)}</strong>`;
+        $('#change-label').textContent = change >= 0 ? 'Change' : 'Short by';
+        $('#pay-change').textContent = money(Math.abs(change));
+        $('#pay-change').classList.toggle('bad', change < 0);
     }
 
     function pressKey(key) {
@@ -269,10 +247,11 @@
         const change = toCents(lastSale.change_given);
         $('#pay-step').hidden = true;
         $('#done-step').hidden = false;
-        $('#done-label').textContent = change ? 'Give change' : `Paid by ${lastSale.payment_method}`;
-        $('#done-amount').textContent = money(change || toCents(lastSale.total));
         $('#done-call').textContent = lastSale.call;
-        $('#done-paper').innerHTML = receiptHtml(lastSale);
+        const total = money(toCents(lastSale.total));
+        $('#done-amounts').innerHTML = method === 'cash'
+            ? `<dt>Total</dt><dd>${total}</dd><dt>Received</dt><dd>${money(toCents(lastSale.amount_paid))}</dd><dt>Change</dt><dd class="main">${money(change)}</dd>`
+            : `<dt>Paid by card</dt><dd class="main">${total}</dd>`;
         $('#done-next').focus();
         loadMenu().catch(() => {});
         countQueue();
@@ -308,7 +287,7 @@
     });
     $('#tiles').addEventListener('click', (event) => {
         const tile = event.target.closest('[data-id]');
-        if (tile) add(Number(tile.dataset.id), tile);
+        if (tile) add(Number(tile.dataset.id));
     });
     $('#search').addEventListener('input', renderTiles);
 

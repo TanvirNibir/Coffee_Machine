@@ -3,8 +3,8 @@
   "short_name": "Till",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#3A0A1C",
-  "theme_color": "#7A1238",
+  "background_color": "#17402F",
+  "theme_color": "#17402F",
   "icons": [
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" },
     { "src": "icons/icon-180.png", "sizes": "180x180", "type": "image/png" },

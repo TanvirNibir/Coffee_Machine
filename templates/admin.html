@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Back office, {{ cfg.shop_name }}{% endblock %}
+{% block title %}Back office - {{ cfg.shop_name }}{% endblock %}
 {% block body_class %}office-page{% endblock %}
 {% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">{% endblock %}
 {% macro field(label, name, type='text', hint='') %}
@@ -10,7 +10,7 @@
     <h1 data-shop-name>{{ cfg.shop_name }}</h1>
     {% with here = 'office' %}{% include '_nav.html' %}{% endwith %}
     <span class="offline-note" role="status">No connection</span>
-    <button type="button" class="bar-btn end" data-logout>Sign out</button>
+    <button type="button" class="btn end" data-logout>Sign out</button>
 </header>
 <div class="office">
     <nav class="rail" aria-label="Back office">
@@ -42,7 +42,7 @@
 
         <section id="orders" hidden>
             <div class="head"><h2>Orders</h2></div>
-            <div class="panel order-list" id="orders-body"></div>
+            <div class="panel" id="orders-body"></div>
         </section>
 
         <section id="menu" hidden>
@@ -51,18 +51,18 @@
         </section>
 
         <section id="choices" hidden>
-            <div class="head"><div><h2>Sizes and extras</h2><p class="muted">Staff pick these when they tap a drink on the ticket. The first answer is the usual one.</p></div>
-                <button type="button" class="btn primary" id="save-choices">Save changes</button></div>
-            <div class="groups" id="choices-body"></div>
-            <button type="button" class="btn" id="add-group">Add a choice</button>
+            <div class="head"><div><h2>Sizes and extras</h2><p class="muted">The first option in a group is the default.</p></div>
+                <button type="button" class="btn primary" id="save-choices">Save</button></div>
+            <div id="choices-body"></div>
+            <button type="button" class="btn" id="add-group">Add group</button>
         </section>
 
         <section id="stock" hidden>
             <div class="head"><h2>Stock</h2></div>
             <div id="stock-body"></div>
-            <div class="columns">
+            <div class="two">
                 <form class="panel form" id="delivery-form">
-                    <h3>Add a delivery</h3>
+                    <h3>Delivery</h3>
                     <div class="field-row three">
                         {{ field('Water, ml', 'water', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
                         {{ field('Milk, ml', 'milk', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
@@ -71,7 +71,7 @@
                     <button type="submit" class="btn primary">Add delivery</button>
                 </form>
                 <form class="panel form" id="count-form">
-                    <h3>Correct the count</h3>
+                    <h3>Stock count</h3>
                     <div class="field-row three">
                         {{ field('Water, ml', 'water', 'number', min=0, step=1, required=True) }}
                         {{ field('Milk, ml', 'milk', 'number', min=0, step=1, required=True) }}
@@ -85,8 +85,6 @@
                     <button type="submit" class="btn primary">Save count</button>
                 </form>
             </div>
-            <h3 class="sub">Counted items</h3>
-            <div id="pieces-body"></div>
         </section>
 
         <section id="staff" hidden>
@@ -113,9 +111,9 @@
                         {{ field('Tax name', 'tax_label', required=True, maxlength=20) }}
                         {{ field('Tax rate, %', 'tax_rate', 'number', min=0, max=99.99, step=0.01, required=True) }}
                     </div>
-                    <label class="check"><input type="checkbox" name="prices_include_tax"> Menu prices already include tax</label>
-                    {{ field('Biggest discount a cashier can give, %', 'cashier_discount_limit', 'number', min=0, max=100, step=1, required=True) }}
-                    <label class="check"><input type="checkbox" name="block_when_out"> Stop selling a drink when its water, milk or coffee count runs out</label>
+                    <label class="check"><input type="checkbox" name="prices_include_tax"> Menu prices include tax</label>
+                    {{ field('Cashier discount limit, %', 'cashier_discount_limit', 'number', min=0, max=100, step=1, required=True) }}
+                    <label class="check"><input type="checkbox" name="block_when_out"> Block drinks when water, milk or coffee runs out</label>
                 </fieldset>
                 <fieldset class="panel form">
                     <legend>Receipt</legend>
@@ -126,9 +124,9 @@
                         {{ field('Business or tax ID', 'business_id', maxlength=50) }}
                     </div>
                     {{ field('Logo link', 'logo_url', 'url', placeholder='https://') }}
-                    {{ field('Message at the bottom', 'receipt_footer', maxlength=200, placeholder='Thank you, see you soon') }}
+                    {{ field('Footer text', 'receipt_footer', maxlength=200) }}
                 </fieldset>
-                <button type="submit" class="btn primary big">Save settings</button>
+                <button type="submit" class="btn primary">Save</button>
             </form>
         </section>
     </main>
@@ -136,11 +134,7 @@
 
 <dialog id="item-dialog" class="dialog">
     <form>
-        <div class="item-head"><div id="item-art" aria-hidden="true"></div>
-            <div><h2 id="item-title" tabindex="-1" autofocus></h2>
-                <div class="item-pic"><label class="btn">Use your own photo<input type="file" id="item-photo" accept="image/*" class="sr"></label>
-                <button type="button" class="btn" id="item-nophoto">Remove photo</button></div></div></div>
-        <div class="gallery" id="gallery" role="radiogroup" aria-label="Picture"></div>
+        <h2 id="item-title" tabindex="-1" autofocus></h2>
         <div class="field-row">
             {{ field('Name', 'name', required=True, maxlength=100, autocomplete='off') }}
             {{ field('Section', 'category', required=True, maxlength=50, list='sections', autocomplete='off') }}
@@ -148,21 +142,24 @@
         <datalist id="sections"></datalist>
         <div class="field-row">
             <label class="field"><span>Price, <span data-currency></span></span> <input name="cost" type="number" min="0" step="0.01" required inputmode="decimal"></label>
-            {{ field('Pieces in stock', 'stock', 'number', 'Leave empty if you do not count this', min=0, step=1, inputmode='numeric') }}
+            {{ field('Pieces in stock', 'stock', 'number', 'Empty: not counted', min=0, step=1, inputmode='numeric') }}
         </div>
         <fieldset>
-            <legend class="group-title">Used per serving</legend>
+            <legend>Uses per serving</legend>
             <div class="field-row">
                 {{ field('Water, ml', 'water', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
                 {{ field('Milk, ml', 'milk', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
                 {{ field('Coffee, g', 'coffee', 'number', min=0, step=1, placeholder=0, inputmode='numeric') }}
             </div>
         </fieldset>
-        <label class="check"><input type="checkbox" name="is_available"> Show on the till</label>
+        <div class="item-photo"><img id="item-preview" alt="" hidden>
+            <label class="btn">Choose photo<input type="file" id="item-photo" accept="image/*" class="sr"></label>
+            <button type="button" class="btn" id="item-nophoto">Remove photo</button></div>
+        <label class="check"><input type="checkbox" name="is_available"> Show on till</label>
         <div class="dialog-actions">
             <button type="button" class="btn danger left" id="delete-item">Delete</button>
             <button type="button" class="btn" data-close>Cancel</button>
-            <button type="submit" class="btn primary">Save item</button>
+            <button type="submit" class="btn primary">Save</button>
         </div>
     </form>
 </dialog>
@@ -171,12 +168,12 @@
     <form>
         <h2 id="staff-title"></h2>
         {{ field('Username', 'username', required=True, maxlength=80, autocomplete='off', autocapitalize='none') }}
-        <label class="field">Role <select name="role"><option value="cashier">Cashier: sells and prints</option><option value="manager">Manager: everything</option></select></label>
-        {{ field('Temporary password', 'password', 'password', 'At least 8 characters. They choose their own when they sign in.', minlength=8, autocomplete='new-password') }}
+        <label class="field">Role <select name="role"><option value="cashier">Cashier</option><option value="manager">Manager</option></select></label>
+        {{ field('Temporary password', 'password', 'password', 'At least 8 characters. Changed at first sign-in.', minlength=8, autocomplete='new-password') }}
         <label class="check"><input type="checkbox" name="is_active"> Can sign in</label>
         <div class="dialog-actions">
             <button type="button" class="btn" data-close>Cancel</button>
-            <button type="submit" class="btn primary">Save person</button>
+            <button type="submit" class="btn primary">Save</button>
         </div>
     </form>
 </dialog>
@@ -185,7 +182,7 @@
     <h2 id="confirm-title"></h2>
     <p id="confirm-text"></p>
     <div class="dialog-actions">
-        <button type="button" class="btn" data-close>Keep it</button>
+        <button type="button" class="btn" data-close>Cancel</button>
         <button type="button" class="btn danger solid" id="confirm-yes">Delete</button>
     </div>
 </dialog>
