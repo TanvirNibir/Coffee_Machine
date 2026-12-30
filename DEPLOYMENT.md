@@ -1,7 +1,11 @@
 # Deploy to Render
 
+The shop runs at https://coffee-machine-pos.onrender.com.
+
+## A new deployment
+
 1. In the [Render dashboard](https://dashboard.render.com), choose New, then Blueprint, and pick this repository. `render.yaml` creates the web service and the Postgres database.
-2. **Switch both to a paid plan before real use.** On the free plans the database is deleted about six weeks after it is created, and the site takes about a minute to wake up after a quiet spell ([Render's limits](https://render.com/docs/free)).
+2. **Use paid plans for real sales.** Change both `plan` values in `render.yaml` and push. A plan changed only in the dashboard can be set back by the next push. A free database expires 30 days after it is created and is deleted 14 days later, and a free site sleeps after 15 quiet minutes ([Render's limits](https://render.com/docs/free)).
 3. Open the service's URL. Copy `SETUP_CODE` from the service's Environment page into the setup form and create your manager account.
 
 Every push to the connected branch deploys again. The container runs `flask prepare-db` first, so database changes are applied before the new version starts.

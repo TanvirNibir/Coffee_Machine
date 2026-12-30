@@ -1,8 +1,25 @@
 # Coffee Machine
 
-Point of sale for a coffee shop: a touch till with sizes and extras, held orders and discounts, a barista screen, a customer order screen, receipts, stock, staff accounts and sales reports. Flask, SQLAlchemy and plain JavaScript, with no build step and nothing loaded from other sites.
+Point of sale for a coffee shop: a touch till with sizes and extras, held orders and discounts, a barista screen, a customer order screen, receipts, stock, staff accounts and sales reports.
 
-development should be hold till it\s not  use 
+**Live: https://coffee-machine-pos.onrender.com** (staff sign-in needed; the first load can take about a minute)
+
+![Till](docs/till.png)
+
+| Payment | Barista | Sales |
+|---|---|---|
+| ![Payment](docs/payment.png) | ![Barista screen](docs/barista.png) | ![Sales report](docs/sales.png) |
+
+The screenshots show sample data.
+
+## What it does
+
+- **Till:** sizes, milk and extras, notes, held orders, discounts, dine in or take away, card or cash with change. Works on desktop, tablet and phone.
+- **Barista and customer screens:** orders to make with waiting times, and numbers that are ready.
+- **Back office:** sales by day or hour, CSV and PDF export, refunds, menu with photos, stock, staff, shop name, colour, currency and tax.
+- **Accounts:** managers and cashiers. Only managers can refund, see reports and change settings.
+
+Built with Flask, SQLAlchemy, Postgres or SQLite, and plain JavaScript. There is no build step, and nothing is loaded from other sites.
 
 ## Screens
 
@@ -16,6 +33,7 @@ development should be hold till it\s not  use
 ## Run it
 
 ```bash
+git clone https://github.com/TanvirNibir/Coffee_Machine.git && cd Coffee_Machine
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 python run.py
@@ -86,6 +104,9 @@ app/database.py   migrations and starter menu
 static/js/        till.js, queue.js (barista and customer screens), admin.js, app.js (shared)
 migrations/       run `flask db migrate` after changing models
 tests/            run `python -m pytest`
+docs/             screenshots for this page
 ```
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for Render.
+## Deploy
+
+The live site runs on Render from `render.yaml`, and every push to `main` deploys it again. See [DEPLOYMENT.md](DEPLOYMENT.md).
