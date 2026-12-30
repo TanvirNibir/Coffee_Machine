@@ -4,11 +4,11 @@ Point of sale for a coffee shop: a touch till with sizes and extras, held orders
 
 **Live: https://coffee-machine-pos.onrender.com** (staff sign-in needed; the first load can take about a minute)
 
-![Till](docs/till.png)
+![Till](docs/images/till.png)
 
 | Payment | Barista | Sales |
 |---|---|---|
-| ![Payment](docs/payment.png) | ![Barista screen](docs/barista.png) | ![Sales report](docs/sales.png) |
+| ![Payment](docs/images/payment.png) | ![Barista screen](docs/images/barista.png) | ![Sales report](docs/images/sales.png) |
 
 The screenshots show sample data.
 
@@ -94,19 +94,35 @@ All routes are under `/api`, need a signed-in session, and need the token from `
 
 Reports and orders take `start_date` and `end_date` (`2026-01-31`, end included, in the shop's time zone).
 
-## Code
+## Project structure
 
 ```
-app/models.py     tables
-app/services.py   pricing, selling, barista queue, refunds, reports
-app/routes.py     API and pages
-app/database.py   migrations and starter menu
-static/js/        till.js, queue.js (barista and customer screens), admin.js, app.js (shared)
-migrations/       run `flask db migrate` after changing models
-tests/            run `python -m pytest`
-docs/             screenshots for this page
+app/
+  __init__.py     create_app()
+  config.py       settings from environment variables
+  extensions.py   database, migrations, CORS
+  database.py     brings a database up to date, starter menu
+  models/         tables: menu, stock, order, user, shop
+  services/       rules: pricing, orders, reports
+  api/            JSON API, one file per area, plus access and validation
+  documents/      receipts and sales reports as files
+  pages.py        HTML pages
+  templates/      page templates
+  static/         css, js, fonts, icons
+migrations/       database changes
+tests/            one file per area
+docs/             deployment guide and screenshots
+run.py            entry point
+```
+
+Working on it:
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+flask --app run.py db migrate -m "What changed"   # after editing app/models
 ```
 
 ## Deploy
 
-The live site runs on Render from `render.yaml`. See [DEPLOYMENT.md](DEPLOYMENT.md).
+The live site runs on Render from `render.yaml`. See [the deployment guide](docs/DEPLOYMENT.md).

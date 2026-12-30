@@ -76,7 +76,7 @@ function money(cents) {
     return `${cents < 0 ? '−' : ''}${shop.currency_symbol}${whole.replace(/\B(?=(\d{3})+$)/g, ',')}.${fraction}`;
 }
 
-/** Mirrors the pricing in app/services.py. */
+/** Mirrors the pricing in app/services/pricing.py. */
 function priceOrder(itemsCents, discountPercent = 0) {
     const rate = Math.round(shop.tax_rate * 10000);
     const half = (n, d) => Math.floor((2 * n + d) / (2 * d));

@@ -5,4 +5,8 @@ venv
 instance
 *.db
 .env
+.pytest_cache
 docs
+tests
+requirements-dev.txt
+README.md

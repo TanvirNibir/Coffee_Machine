@@ -1,15 +1,12 @@
 """Brings any database, new or old, up to the current schema."""
-import os
-
 from alembic.script import ScriptDirectory
 from flask import current_app
 from flask_migrate import upgrade
 from sqlalchemy import inspect, text
 
-from app import db
+from app.config import MIGRATIONS_DIR
+from app.extensions import db
 from app.models import Inventory, MenuItem, Option, OptionGroup, ShopConfig
-
-MIGRATIONS_DIR = os.path.join(os.path.dirname(__file__), '..', 'migrations')
 
 # name, category, water ml, milk ml, coffee g, price
 DEFAULT_MENU = [
