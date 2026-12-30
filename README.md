@@ -109,4 +109,4 @@ docs/             screenshots for this page
 
 ## Deploy
 
-The live site runs on Render from `render.yaml`, and every push to `main` deploys it again. See [DEPLOYMENT.md](DEPLOYMENT.md).
+The live site runs on Render from `render.yaml`. See [DEPLOYMENT.md](DEPLOYMENT.md).
